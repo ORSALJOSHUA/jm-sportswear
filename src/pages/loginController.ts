@@ -7,6 +7,8 @@
 import {
   evaluatePasswordStrength,
   getRememberedEmail,
+  isSitePinUnlocked,
+  markSitePinUnlocked,
   registerOwnerAsync,
   resetOwnerPasswordAsync,
   saveOwnerSession,
@@ -14,6 +16,7 @@ import {
   signInOwnerAsync,
   validateLoginForm,
   validateOwnerRegistration,
+  verifySiteSecurityPin,
 } from "../services/authService";
 import {
   appendAuditLog,
@@ -59,6 +62,114 @@ function bindPasswordToggle(
 export function initLoginController(
   callbacks: LoginControllerCallbacks
 ): LoginControllerAPI {
+  // ---------------- Website Entry Security PIN Gate ----------------
+  const authView = document.querySelector<HTMLDivElement>("#authView");
+  const sitePinGate = document.querySelector<HTMLDivElement>("#sitePinGate");
+  const pinGateCard = document.querySelector<HTMLDivElement>("#pinGateCard");
+  const sitePinGateForm =
+    document.querySelector<HTMLFormElement>("#sitePinGateForm");
+  const sitePinInput = document.querySelector<HTMLInputElement>("#sitePinInput");
+  const toggleSitePinBtn =
+    document.querySelector<HTMLButtonElement>("#toggleSitePinBtn");
+  const sitePinError = document.querySelector<HTMLSpanElement>("#sitePinError");
+  const pinGateStatus =
+    document.querySelector<HTMLDivElement>("#pinGateStatus");
+  const unlockSiteBtn =
+    document.querySelector<HTMLButtonElement>("#unlockSiteBtn");
+  const unlockSiteBtnText =
+    unlockSiteBtn?.querySelector<HTMLSpanElement>(".btn-text");
+
+  bindPasswordToggle(sitePinInput, toggleSitePinBtn);
+
+  let pinFailedAttempts = 0;
+  let pinLockedOut = false;
+
+  function revealAuthAfterPinUnlock(): void {
+    if (sitePinGate) sitePinGate.hidden = true;
+    if (authView) authView.hidden = false;
+  }
+
+  if (isSitePinUnlocked()) {
+    revealAuthAfterPinUnlock();
+  } else {
+    if (sitePinGate) sitePinGate.hidden = false;
+    if (authView) authView.hidden = true;
+    window.setTimeout(() => sitePinInput?.focus(), 60);
+  }
+
+  sitePinInput?.addEventListener("input", () => {
+    if (sitePinError) sitePinError.textContent = "";
+    if (pinGateStatus) pinGateStatus.hidden = true;
+  });
+
+  sitePinGateForm?.addEventListener("submit", (event: SubmitEvent) => {
+    event.preventDefault();
+    if (pinLockedOut || !sitePinInput) return;
+
+    if (sitePinError) sitePinError.textContent = "";
+    if (pinGateStatus) pinGateStatus.hidden = true;
+
+    const enteredPin = sitePinInput.value.trim();
+    if (!enteredPin) {
+      if (sitePinError) {
+        sitePinError.textContent = "Please enter the 8-digit Owner Security PIN.";
+      }
+      pinGateCard?.classList.remove("shake-error");
+      void pinGateCard?.offsetWidth;
+      pinGateCard?.classList.add("shake-error");
+      return;
+    }
+
+    if (!verifySiteSecurityPin(enteredPin)) {
+      pinFailedAttempts += 1;
+      pinGateCard?.classList.remove("shake-error");
+      void pinGateCard?.offsetWidth;
+      pinGateCard?.classList.add("shake-error");
+      sitePinInput.value = "";
+      sitePinInput.focus();
+
+      if (pinFailedAttempts >= MAX_FAILED_ATTEMPTS) {
+        pinLockedOut = true;
+        let remaining = LOCKOUT_SECONDS;
+        if (unlockSiteBtn) unlockSiteBtn.disabled = true;
+        const timer = window.setInterval(() => {
+          remaining -= 1;
+          if (remaining <= 0) {
+            window.clearInterval(timer);
+            pinLockedOut = false;
+            pinFailedAttempts = 0;
+            if (unlockSiteBtn) unlockSiteBtn.disabled = false;
+            if (unlockSiteBtnText) unlockSiteBtnText.textContent = "Unlock System";
+            if (pinGateStatus) pinGateStatus.hidden = true;
+          } else {
+            if (unlockSiteBtnText) {
+              unlockSiteBtnText.textContent = `Locked (${remaining}s)`;
+            }
+            if (pinGateStatus) {
+              pinGateStatus.textContent = `Too many invalid PIN attempts. Please wait ${remaining}s.`;
+              pinGateStatus.hidden = false;
+            }
+          }
+        }, 1000);
+      } else {
+        const triesLeft = MAX_FAILED_ATTEMPTS - pinFailedAttempts;
+        if (pinGateStatus) {
+          pinGateStatus.textContent = `Incorrect Security PIN. (${triesLeft} attempt${
+            triesLeft === 1 ? "" : "s"
+          } left)`;
+          pinGateStatus.hidden = false;
+        }
+      }
+      return;
+    }
+
+    pinFailedAttempts = 0;
+    sitePinInput.value = "";
+    markSitePinUnlocked();
+    revealAuthAfterPinUnlock();
+    document.querySelector<HTMLInputElement>("#email")?.focus();
+  });
+
   // ---------------- Sign-In Form Elements ----------------
   const loginCard = document.querySelector<HTMLDivElement>(".login-card");
   const form = document.querySelector<HTMLFormElement>("#loginForm");

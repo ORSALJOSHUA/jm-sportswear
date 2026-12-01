@@ -28,11 +28,33 @@
 
 .sidebar-brand-bar {
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 16px 14px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 14px 12px 12px;
   border-bottom: 1px solid var(--sidebar-border);
+}
+
+.sidebar-identity-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sidebar-avatar-logo-btn {
+  position: relative;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  border-radius: 12px;
+  transition: transform 0.15s ease;
+}
+
+.sidebar-avatar-logo-btn:hover {
+  transform: scale(1.04);
 }
 
 .sidebar-brand-btn {
@@ -46,28 +68,30 @@
   font-family: inherit;
   padding: 0;
   min-width: 0;
+  flex: 1;
 }
 
 .sidebar-logo {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
   object-fit: cover;
   border: 2px solid var(--brand-red);
   background: #ffffff;
   flex-shrink: 0;
+  display: block;
 }
 
 .sidebar-brand-text {
   display: flex;
   flex-direction: column;
-  line-height: 1.12;
+  line-height: 1.15;
   min-width: 0;
 }
 
 .sidebar-brand-name {
   font-family: "Oswald", sans-serif;
-  font-size: 1.08rem;
+  font-size: 1.04rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -75,11 +99,130 @@
 }
 
 .sidebar-brand-sub {
-  font-size: 0.66rem;
+  font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--brand-red);
+}
+
+.sidebar-owner-name {
+  margin-top: 3px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-role-hint {
+  font-size: 0.64rem;
+  font-weight: 600;
+  color: var(--sidebar-muted);
+}
+
+.sidebar-identity-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.sidebar-profile-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.sidebar-profile-action-btn:hover {
+  border-color: var(--brand-red);
+  color: var(--brand-red);
+  background: var(--brand-red-soft);
+}
+
+.sidebar-signout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--brand-red);
+  background: var(--brand-red);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.sidebar-signout-btn:hover {
+  background: var(--brand-red-hover);
+  border-color: var(--brand-red-hover);
+}
+
+/* Dashboard Security PIN Lock Gate */
+.dashboard-pin-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--bg-page);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.dashboard-pin-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-top: 4px solid var(--brand-red);
+  border-radius: 14px;
+  padding: 26px 24px 22px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22);
+}
+
+.dashboard-pin-head {
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.dashboard-pin-logo {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid var(--brand-red);
+  background: #ffffff;
+  margin: 0 auto 10px;
+  display: block;
+}
+
+.dashboard-pin-head h2 {
+  font-family: "Oswald", sans-serif;
+  font-size: 1.35rem;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.dashboard-pin-head p {
+  font-size: 0.82rem;
+  color: var(--text-muted);
 }
 
 .sidebar-nav-scroll {

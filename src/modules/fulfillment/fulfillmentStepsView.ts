@@ -12,6 +12,7 @@ import type {
   SizeBreakdown,
   WorkflowStage,
 } from "../../types/system.types";
+import { computeOrderPaymentStatus } from "../../utils/calculations";
 import {
   formatPeso,
   formatSizeSummary,
@@ -27,26 +28,26 @@ const STEP_META: Array<{
   {
     stage: "Order Received",
     num: 1,
-    title: "Review Order",
-    shortDesc: "Verify customer & items",
+    title: "Order Received",
+    shortDesc: "Verify customer & specs",
   },
   {
     stage: "Production",
     num: 2,
-    title: "Prepare Order",
-    shortDesc: "Track item preparation",
+    title: "Production",
+    shortDesc: "Layout, print & sewing",
   },
   {
     stage: "Quality Inspection",
     num: 3,
-    title: "Check Order",
+    title: "Quality Inspection",
     shortDesc: "Confirm qty & quality",
   },
   {
     stage: "Ready for Release",
     num: 4,
-    title: "Complete Fulfillment",
-    shortDesc: "Mark order fulfilled",
+    title: "Ready for Release",
+    shortDesc: "Verify payment & release",
   },
 ];
 
@@ -231,17 +232,30 @@ export function renderActiveFulfillmentWorkspace(
             <strong>${order.sublimationType} &bull; ${order.totalQty} pcs</strong>
           </div>
           <div class="fulfill-info-cell">
-            <span>Colorway &amp; Print Specs</span>
+            <span>Colorway, Design &amp; Print Specs</span>
             <strong>${order.colorway}</strong>
             <small style="color:var(--text-muted);display:block;">${order.printingOption}</small>
+            ${
+              order.designDetails
+                ? `<small style="color:var(--text-secondary);display:block;">Design: ${order.designDetails}</small>`
+                : ""
+            }
+            ${
+              order.orderNotes
+                ? `<small style="color:var(--text-muted);display:block;">Notes: ${order.orderNotes}</small>`
+                : ""
+            }
           </div>
           <div class="fulfill-info-cell">
             <span>Payment Status</span>
             <strong style="color:${
               balance === 0 ? "var(--green-text)" : "var(--brand-red)"
-            };">${
+            };">${computeOrderPaymentStatus(
+      order.totalAmount,
+      order.amountPaid
+    )} &bull; ${
       balance === 0
-        ? `\u2713 Paid in Full (${formatPeso(order.totalAmount, true)})`
+        ? formatPeso(order.totalAmount, true)
         : `Paid ${formatPeso(order.amountPaid)} of ${formatPeso(
             order.totalAmount
           )} (Bal: ${formatPeso(balance)})`

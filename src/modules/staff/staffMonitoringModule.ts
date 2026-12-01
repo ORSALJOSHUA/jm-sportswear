@@ -755,6 +755,15 @@ export function initStaffMonitoringModule(ctx: ModuleContext): {
                     ? "tag-red"
                     : "tag-blue";
 
+                const changeCellHtml =
+                  log.previousValue || log.updatedValue
+                    ? `<small style="color:var(--text-muted);">${
+                        log.previousValue || "—"
+                      }</small><br/><strong style="font-size:0.77rem;">&rarr; ${
+                        log.updatedValue || "—"
+                      }</strong>`
+                    : `<span style="color:var(--text-muted);font-size:0.75rem;">—</span>`;
+
                 return `<tr>
                   <td style="white-space:nowrap;"><strong>${log.timestamp}</strong></td>
                   <td>
@@ -764,12 +773,19 @@ export function initStaffMonitoringModule(ctx: ModuleContext): {
                   <td><span class="module-tag ${typeTag}">${formatActionTypeLabel(
                   log.actionType
                 )}</span></td>
-                  <td><span class="module-tag tag-red">${log.module}</span></td>
+                  <td>
+                    <span class="module-tag tag-red">${log.module}</span>${
+                  log.recordAffected
+                    ? `<br/><small style="color:var(--text-secondary);font-weight:600;">${log.recordAffected}</small>`
+                    : ""
+                }
+                  </td>
+                  <td>${changeCellHtml}</td>
                   <td>${log.action}</td>
                 </tr>`;
               })
               .join("")
-          : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px;">No operational activity records match your filters.</td></tr>`;
+          : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">No operational activity records match your filters.</td></tr>`;
 
       bodyHtml = `
         <section class="module-card">
@@ -817,7 +833,8 @@ export function initStaffMonitoringModule(ctx: ModuleContext): {
                   <th>Timestamp</th>
                   <th>Performed By</th>
                   <th>Event Type</th>
-                  <th>Module</th>
+                  <th>Module &amp; Record</th>
+                  <th>Previous &rarr; Updated</th>
                   <th>Activity Description</th>
                 </tr>
               </thead>

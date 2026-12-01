@@ -9,11 +9,29 @@ import {
   XXL_SURCHARGE_PER_PIECE,
 } from "../config/constants";
 import type {
+  OrderPaymentStatus,
   SalesLogbookEntry,
   SalesRevenueBreakdown,
   SizeBreakdown,
   SystemState,
 } from "../types/system.types";
+
+/**
+ * Evaluates clear thesis-compliant order payment status:
+ * - Unpaid: amountPaid <= 0
+ * - Partially Paid: 0 < amountPaid < totalAmount
+ * - Fully Paid: totalAmount > 0 && amountPaid >= totalAmount
+ */
+export function computeOrderPaymentStatus(
+  totalAmount: number,
+  amountPaid: number
+): OrderPaymentStatus {
+  const safeTotal = Math.max(0, Number(totalAmount) || 0);
+  const safePaid = Math.max(0, Number(amountPaid) || 0);
+  if (safePaid <= 0) return "Unpaid";
+  if (safeTotal > 0 && safePaid >= safeTotal) return "Fully Paid";
+  return "Partially Paid";
+}
 
 /**
  * Evaluates stock status for Finished Goods Inventory:
@@ -77,6 +95,7 @@ export function computeSalesRevenueBreakdown(
   let stockSalesUnits = 0;
   let cashTotal = 0;
   let gcashTotal = 0;
+  let mayaTotal = 0;
   let bankTotal = 0;
 
   entries.forEach((entry) => {
@@ -100,6 +119,7 @@ export function computeSalesRevenueBreakdown(
 
     const method = entry.paymentMethod || "Cash";
     if (method === "GCash") gcashTotal += amount;
+    else if (method === "Maya") mayaTotal += amount;
     else if (method === "Bank Transfer") bankTotal += amount;
     else cashTotal += amount;
   });
@@ -116,6 +136,7 @@ export function computeSalesRevenueBreakdown(
     stockSalesUnits,
     cashTotal,
     gcashTotal,
+    mayaTotal,
     bankTotal,
   };
 }

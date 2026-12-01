@@ -12,6 +12,15 @@ import type {
   StaffTask,
 } from "../../types/system.types";
 
+function escapeHtml(value: string): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export interface StaffPerformanceRow {
   staff: StaffMember;
   totalTasks: number;
@@ -160,17 +169,22 @@ export function buildPrintableStaffMonitoringReportHtml(
     auditLogs.length > 0
       ? auditLogs
           .slice(0, 30)
-          .map(
-            (a) => `<tr>
-              <td>${a.timestamp}</td>
-              <td>${a.actorName || "JM Maker Owner/Manager"}</td>
-              <td>${formatActionTypeLabel(a.actionType)}</td>
-              <td>${a.module}</td>
-              <td>${a.action}</td>
-            </tr>`
-          )
+          .map((a) => {
+            const diffText =
+              a.previousValue || a.updatedValue
+                ? `${a.previousValue || "—"} → ${a.updatedValue || "—"}`
+                : "—";
+            return `<tr>
+              <td>${escapeHtml(a.timestamp)}</td>
+              <td>${escapeHtml(a.actorName || "JM Maker Owner/Manager")}</td>
+              <td>${escapeHtml(formatActionTypeLabel(a.actionType))}</td>
+              <td>${escapeHtml(a.module)}${a.recordAffected ? ` (${escapeHtml(a.recordAffected)})` : ""}</td>
+              <td>${escapeHtml(diffText)}</td>
+              <td>${escapeHtml(a.action)}</td>
+            </tr>`;
+          })
           .join("")
-      : `<tr><td colspan="5">No audit trail activity recorded yet.</td></tr>`;
+      : `<tr><td colspan="6">No audit trail activity recorded yet.</td></tr>`;
 
   return `
     <div class="print-box">
@@ -213,7 +227,8 @@ export function buildPrintableStaffMonitoringReportHtml(
             <th>Timestamp</th>
             <th>User / Actor</th>
             <th>Event Type</th>
-            <th>Module</th>
+            <th>Module &amp; Record</th>
+            <th>Previous → Updated</th>
             <th>Action Details</th>
           </tr>
         </thead>

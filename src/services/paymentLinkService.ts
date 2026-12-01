@@ -35,6 +35,8 @@ export interface ResolvedVerificationLink {
   message?: string;
   link?: PaymentVerificationLink;
   latestSubmission?: PaymentProofSubmission;
+  storePaymentLink?: string;
+  storePaymentLinkLabel?: string;
 }
 
 /** Generates an unguessable, URL-safe cryptographic random token (144 bits). */
@@ -247,5 +249,8 @@ export function resolvePaymentVerificationLink(
     valid: true,
     link,
     latestSubmission,
+    storePaymentLink: state.storePaymentLink || "",
+    storePaymentLinkLabel:
+      state.storePaymentLinkLabel || "Official JM Maker Customer Payment Link",
   };
 }

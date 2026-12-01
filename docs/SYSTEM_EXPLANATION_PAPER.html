@@ -350,12 +350,12 @@
 
       <h2>5. Normalized Supabase PostgreSQL Database Design</h2>
       <p>
-        Implemented across four chronological, non-destructive SQL migrations (<code>202611260001</code> through <code>202611280004</code>) totaling <strong>13 normalized tables</strong>, <strong>2 security-invoker views</strong> (<code>v_monthly_sales_summary</code>, <code>v_staff_performance_summary</code>), and <strong>6 transactional RPCs</strong>:
+        Implemented across five chronological SQL migrations (<code>202611260001</code> through <code>202612010005</code>) totaling <strong>14 normalized tables</strong>, <strong>2 security-invoker views</strong> (<code>v_monthly_sales_summary</code>, <code>v_staff_performance_summary</code>), and <strong>7 transactional RPCs</strong>:
       </p>
       <ul>
-        <li><strong>Core Store &amp; Staff Tables:</strong> <code>owner_profiles</code> (1:1 with <code>auth.users</code>), <code>staff_members</code> (1:N with 5 RBAC flags), <code>staff_tasks</code> (1:N from staff, 0..1:N to orders/inventory).</li>
-        <li><strong>POS &amp; Fulfillment Tables:</strong> <code>custom_orders</code> (with <code>client_contact</code>, <code>discount_amount</code>, <code>assigned_staff_id</code>), <code>order_size_items</code> (1:N normalized sizes), <code>order_fulfillment_checklists</code> (1:1 step flags), <code>inventory_items</code> (finished goods + 0..1:0..1 pickup staging).</li>
-        <li><strong>Payments, Sales &amp; Governance Tables:</strong> <code>payment_accounts</code>, <code>payment_verification_links</code>, <code>payment_proof_submissions</code> (1:N retries per link, partial unique active ref numbers), <code>sales_logbook</code> (unique credit per approved proof), <code>notifications</code>, and append-only <code>audit_logs</code>.</li>
+        <li><strong>Core Store, Customer &amp; Staff Tables:</strong> <code>owner_profiles</code> (1:1 with <code>auth.users</code>, includes simple configurable <code>store_payment_link</code>), <code>customers</code> (customer directory), <code>staff_members</code> (1:N with 5 RBAC flags), <code>staff_tasks</code> (1:N from staff, 0..1:N to orders/inventory).</li>
+        <li><strong>POS, Fulfillment &amp; Inventory Tables:</strong> <code>custom_orders</code> (with <code>customer_id</code>, <code>design_details</code>, <code>order_notes</code>, <code>discount_amount</code>, <code>assigned_staff_id</code>), <code>order_size_items</code> (1:N normalized sizes), <code>order_fulfillment_checklists</code> (1:1 step flags), <code>inventory_items</code> (finished goods + 0..1:0..1 pickup staging), and <code>inventory_movements</code> (append-only finished goods stock ledger).</li>
+        <li><strong>Payments, Sales &amp; Governance Tables:</strong> <code>payment_verification_links</code>, <code>payment_proof_submissions</code> (1:N retries per link, partial unique active ref numbers), <code>sales_logbook</code> (downpayments, partial payments, balance settlements, unique ref protection), <code>notifications</code>, and strictly immutable <code>audit_logs</code>.</li>
       </ul>
 
       <h2>6. Verified Tools &amp; Technologies (Actual Implementation)</h2>

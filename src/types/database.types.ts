@@ -34,7 +34,22 @@ export type OwnerProfileRow = {
   avatar_hair_color: string;
   avatar_jersey_color: string;
   avatar_accessory: "none" | "grin" | "glasses" | "shades" | "mic";
+  store_payment_link: string | null;
+  store_payment_link_label: string;
   last_backup_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CustomerRow = {
+  id: string;
+  owner_id: string;
+  customer_code: string;
+  full_name: string;
+  contact_number: string;
+  email: string;
+  organization: string;
+  notes: string;
   created_at: string;
   updated_at: string;
 };
@@ -42,12 +57,15 @@ export type OwnerProfileRow = {
 export type CustomOrderRow = {
   id: string;
   owner_id: string;
+  customer_id: string | null;
   order_code: string;
   client_name: string;
   client_contact: string;
   sublimation_type: string;
+  design_details: string;
   colorway: string;
   printing_option: string;
+  order_notes: string;
   unit_price: number;
   total_qty: number;
   discount_amount: number;
@@ -98,6 +116,10 @@ export type InventoryItemRow = {
   sku_code: string;
   item_name: string;
   category: "Stock Apparel" | "Completed Custom";
+  product_description: string;
+  product_subcategory: string;
+  size_info: string;
+  color_info: string;
   linked_order_id: string | null;
   qty: number;
   unit_price: number;
@@ -113,17 +135,27 @@ export type InventoryItemRow = {
   updated_at: string;
 };
 
-export type PaymentAccountRow = {
+export type InventoryMovementRow = {
   id: string;
   owner_id: string;
-  method: "GCash" | "Bank Transfer" | "Maya";
-  provider_name: string;
-  account_name: string;
-  account_number: string;
-  instructions: string;
-  is_active: boolean;
+  inventory_item_id: string | null;
+  related_order_id: string | null;
+  movement_code: string;
+  item_name: string;
+  movement_type:
+    | "Initial Stock"
+    | "Restock"
+    | "Manual Adjustment"
+    | "Walk-In Sale"
+    | "Custom Completed"
+    | "Order Released";
+  qty_change: number;
+  previous_qty: number;
+  new_qty: number;
+  reference_code: string;
+  reason: string;
+  actor_name: string;
   created_at: string;
-  updated_at: string;
 };
 
 export type PaymentVerificationLinkRow = {
@@ -173,6 +205,7 @@ export type SalesLogbookRow = {
   id: string;
   owner_id: string;
   order_id: string | null;
+  customer_id: string | null;
   inventory_item_id: string | null;
   payment_proof_id: string | null;
   log_no: string;
@@ -186,6 +219,7 @@ export type SalesLogbookRow = {
   unit_price: number;
   payment_type:
     | "Downpayment"
+    | "Partial Payment"
     | "Balance Settlement"
     | "Full Payment"
     | "Walk-In Stock Sale";
@@ -211,6 +245,7 @@ export type NotificationRow = {
   is_read: boolean;
   target_page:
     | "overview"
+    | "customers"
     | "pos-specs"
     | "workflow"
     | "inventory"
@@ -242,6 +277,9 @@ export type AuditLogRow = {
     | "staff_admin"
     | "system";
   module: string;
+  record_affected: string;
+  previous_value: string | null;
+  updated_value: string | null;
   action: string;
   created_at: string;
 };
@@ -333,6 +371,14 @@ export type Database = {
         Update: Partial<OwnerProfileRow>;
         Relationships: [];
       };
+      customers: {
+        Row: CustomerRow;
+        Insert: Omit<CustomerRow, "id" | "created_at" | "updated_at"> & {
+          id?: string;
+        };
+        Update: Partial<CustomerRow>;
+        Relationships: [];
+      };
       custom_orders: {
         Row: CustomOrderRow;
         Insert: Omit<CustomOrderRow, "id" | "created_at" | "updated_at"> & {
@@ -363,12 +409,12 @@ export type Database = {
         Update: Partial<InventoryItemRow>;
         Relationships: [];
       };
-      payment_accounts: {
-        Row: PaymentAccountRow;
-        Insert: Omit<PaymentAccountRow, "id" | "created_at" | "updated_at"> & {
+      inventory_movements: {
+        Row: InventoryMovementRow;
+        Insert: Omit<InventoryMovementRow, "id" | "created_at"> & {
           id?: string;
         };
-        Update: Partial<PaymentAccountRow>;
+        Update: Partial<InventoryMovementRow>;
         Relationships: [];
       };
       payment_verification_links: {
@@ -460,6 +506,17 @@ export type Database = {
       };
       reject_payment_proof: {
         Args: { p_submission_id: string; p_reason: string };
+        Returns: Json;
+      };
+      record_order_payment: {
+        Args: {
+          p_order_id: string;
+          p_amount: number;
+          p_payment_method?: string;
+          p_reference_number?: string | null;
+          p_payment_date?: string;
+          p_remarks?: string;
+        };
         Returns: Json;
       };
       record_walk_in_stock_sale: {

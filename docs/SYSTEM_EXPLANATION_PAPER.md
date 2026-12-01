@@ -45,7 +45,7 @@ Design and develop a centralized **Point of Sale and Inventory System with Staff
 | **SO 5 — Analytics & Reporting Module** (revenue trends, top products, **order volume & inventory movement**, exportable **daily, weekly, monthly**, annual & custom summaries in PDF & CSV [Q20]) | **Sales Analytics & Reports** (`src/modules/reports/salesReportsModule.ts`, `salesReportMetrics.ts`) | `sales_logbook`, `custom_orders`, `inventory_items`, `v_monthly_sales_summary` (`security_invoker = true`) | **Completed** | `qa_full_e2e_test.mjs` Stage 8 (PASS — Daily/Weekly/Monthly/Annual/CSV/Order Volume verified) |
 | **SO 6 — System Security & Database Utilities** (authentication, failed-login lockout, RBAC, PostgreSQL RLS, immutable audit trail, **JSON database backup & restore recovery** [Q21]) | **Auth Service** (`authService.ts`), **Reports Utilities** (`salesReportsModule.ts`), **Supabase Migrations 001–004** | RLS enabled on all 13 tables, zero `anon` table grants, `SECURITY DEFINER` token RPCs, `reset_owner_store_data()`, JSON backup/restore | **Completed** | `verify_supabase_db.mjs` RLS/anon isolation (PASS); `verify_supabase_mappers.mjs` zero service-role check (PASS); `qa_full_e2e_test.mjs` Stage 8 backup restore (PASS) |
 | **SO 7 — ISO/IEC 25010 Software Quality Evaluation** (functional suitability, usability, reliability, operational efficiency, security) | Automated QA test suite + PostgreSQL verification suite + TypeScript strict verification + Responsive CSS | End-to-end automated verification across all 13 DB tables and 9 UI modules | **Technical Validation Completed; Field UAT Pending Client Survey** | 33/33 automated assertions PASS + 0 TS errors + clean Vite build; formal Likert-scale UAT questionnaire with JM Maker owners to be recorded during thesis defense |
-| **Extended Enhancement — Tokenized Buyer Payment Verification Portal** (manual GCash/Bank reference code + receipt screenshot without live GCash API [Q9]) | **Payment Proofs** (`paymentVerificationModule.ts`), **Buyer Portal** (`buyer.html`, `buyerController.ts`), `paymentAdapter.ts`, `paymentLinkService.ts`, `paymentProofService.ts` | `payment_accounts`, `payment_verification_links`, `payment_proof_submissions`, `resolve_payment_verification_link()`, `submit_tokenized_payment_proof()`, `approve_payment_proof()`, `reject_payment_proof()` | **Completed** | `verify_supabase_db.mjs` Buyer/Owner RPCs (PASS); `qa_full_e2e_test.mjs` Stage 5 full reject/resubmit/approve loop (PASS) |
+| **Extended Enhancement — Customer Payment Link & Tokenized Proof Portal** (simple configurable payment link + manual GCash/Bank reference code & receipt screenshot without live GCash API [Q9]) | **Payment Proofs** (`paymentVerificationModule.ts`), **Buyer Portal** (`buyer.html`, `buyerController.ts`), `paymentAdapter.ts`, `paymentLinkService.ts`, `paymentProofService.ts` | `owner_profiles.store_payment_link`, `payment_verification_links`, `payment_proof_submissions`, `resolve_payment_verification_link()`, `submit_tokenized_payment_proof()`, `approve_payment_proof()`, `reject_payment_proof()` | **Completed** | `verify_supabase_db.mjs` Buyer/Owner RPCs (PASS); `qa_full_e2e_test.mjs` full reject/resubmit/approve loop (PASS) |
 
 ---
 
@@ -174,17 +174,18 @@ flowchart TD
 
 ## 8. Database Design and Data Management
 
-The Supabase PostgreSQL schema comprises **13 normalized tables**, **2 `security_invoker` views**, and **6 transactional RPC functions** applied across 4 non-destructive SQL migrations (`202611260001` through `202611280004`). Full column-level tables, constraints, indexes, and deployment instructions are maintained in [`docs/DATABASE_SCHEMA.md`](./DATABASE_SCHEMA.md).
+The Supabase PostgreSQL schema comprises **14 normalized tables**, **2 `security_invoker` views**, and **7 transactional RPC functions** applied across 5 chronological SQL migrations (`202611260001` through `202612010005`). Full column-level tables, constraints, indexes, and deployment instructions are maintained in [`docs/DATABASE_SCHEMA.md`](./DATABASE_SCHEMA.md).
 
 ### High-Level Schema Relationships (Mermaid ERD)
 
 ```mermaid
 erDiagram
+    OWNER_PROFILES ||--o{ CUSTOMERS : "owns"
     OWNER_PROFILES ||--o{ STAFF_MEMBERS : "owns"
     OWNER_PROFILES ||--o{ CUSTOM_ORDERS : "owns"
     OWNER_PROFILES ||--o{ INVENTORY_ITEMS : "owns"
+    OWNER_PROFILES ||--o{ INVENTORY_MOVEMENTS : "owns"
     OWNER_PROFILES ||--o{ STAFF_TASKS : "owns"
-    OWNER_PROFILES ||--o{ PAYMENT_ACCOUNTS : "owns"
     OWNER_PROFILES ||--o{ PAYMENT_VERIFICATION_LINKS : "owns"
     OWNER_PROFILES ||--o{ PAYMENT_PROOF_SUBMISSIONS : "owns"
     OWNER_PROFILES ||--o{ SALES_LOGBOOK : "owns"

@@ -12,6 +12,7 @@ import {
 import { initAvatarCustomizationModal } from "../components/avatarModal";
 import { STORAGE_KEY, THEME_STORAGE_KEY } from "../config/constants";
 import { isSupabaseConfigured } from "../lib/supabaseClient";
+import { initCustomersModule } from "../modules/customersModule";
 import { initWorkflowModule } from "../modules/fulfillment/fulfillmentModule";
 import { initInventoryModule } from "../modules/inventoryModule";
 import type { ModuleContext } from "../modules/moduleTypes";
@@ -27,7 +28,10 @@ import {
   getOwnerSession,
   hydrateOwnerSessionAsync,
   isSessionAuthenticated,
+  isSitePinUnlocked,
+  markSitePinUnlocked,
   signOutOwnerAsync,
+  verifySiteSecurityPin,
 } from "../services/authService";
 import {
   fetchFullSystemStateFromSupabase,
@@ -49,29 +53,33 @@ const PAGE_META: Record<PageId, { title: string; desc: string }> = {
     title: "Dashboard Overview",
     desc: "Summary of active custom orders, finished goods inventory, verified sales revenue, and store alerts.",
   },
+  customers: {
+    title: "Customer Directory & History",
+    desc: "Register and manage customer profiles, contact information, previous orders, and complete payment history.",
+  },
   inventory: {
     title: "Finished Goods Inventory",
-    desc: "Manage ready-made apparel stock, upload product images, set selling prices, and monitor stock levels.",
+    desc: "Manage ready-made apparel stock, details, selling prices, low-stock thresholds, and stock movement history.",
   },
   "pos-specs": {
     title: "Custom Orders & POS",
-    desc: "Create or customize team sublimation orders, upload jersey templates, and auto-calculate totals.",
+    desc: "Create or edit custom jersey orders, calculate totals & discounts, record downpayments/partial payments, and share your payment link.",
   },
   workflow: {
     title: "Order Fulfillment",
-    desc: "Process custom orders step by step: Review Order, Prepare Order, Check Order, and Complete Fulfillment.",
+    desc: "Track custom orders across the 4 workflow stages: Order Received, Production, Quality Inspection, and Ready for Release.",
   },
   "payment-proofs": {
-    title: "Payment Proof Verification",
-    desc: "Generate unique buyer payment links, inspect submitted receipt screenshots, and approve or reject payments.",
+    title: "Payment Link & Proof Verification",
+    desc: "Configure your clickable/copyable customer payment link, create direct upload links, and review submitted receipts.",
   },
   "sales-logbook": {
     title: "Sales History",
-    desc: "Consolidated transaction logbook with multi-unit sales calculation, search, and date range filtering.",
+    desc: "Consolidated transaction logbook with multi-unit sales calculation, GCash reference tracking, search, and date range filtering.",
   },
   analytics: {
     title: "Sales Analytics & Reports",
-    desc: "Analyze daily, weekly, monthly, and annual revenue trends, order volume, inventory movement, CSV/PDF exports, and database backup & recovery.",
+    desc: "Analyze daily, weekly, monthly, annual, inventory, and payment history reports with CSV/PDF exports and database backup & recovery.",
   },
   "staff-monitoring": {
     title: "Staff Monitoring & Audit Trail",
@@ -79,7 +87,7 @@ const PAGE_META: Record<PageId, { title: string; desc: string }> = {
   },
   notifications: {
     title: "Notifications & Store Alerts",
-    desc: "Review real-time alerts for buyer payment proofs, low/out-of-stock products, orders, and fulfillment updates.",
+    desc: "Review real-time alerts for low/out-of-stock products, orders ready for release, payments, and fulfillment updates.",
   },
 };
 
@@ -154,9 +162,10 @@ const ctx: ModuleContext = {
   openImagePreview,
 };
 
-// Register all 9 separated dashboard modules
+// Register all 10 separated dashboard modules
 const modules = [
   initOverviewModule(ctx),
+  initCustomersModule(ctx),
   initPosSpecsModule(ctx),
   initWorkflowModule(ctx),
   initInventoryModule(ctx),
@@ -305,7 +314,67 @@ async function hydrateFromSupabase(ownerId: string): Promise<void> {
   isHydratingFromRemote = false;
 }
 
+function enforceDashboardPinGate(): void {
+  const gate = document.getElementById("sitePinGate");
+  const appRoot = document.getElementById("appLayoutRoot");
+  const form = document.getElementById("sitePinGateForm") as HTMLFormElement | null;
+  const input = document.getElementById("sitePinInput") as HTMLInputElement | null;
+  const toggleBtn = document.getElementById("toggleSitePinBtn") as HTMLButtonElement | null;
+  const errEl = document.getElementById("sitePinError");
+  const statusEl = document.getElementById("pinGateStatus");
+
+  if (!gate || !appRoot) return;
+
+  if (isSitePinUnlocked()) {
+    gate.hidden = true;
+    appRoot.hidden = false;
+    return;
+  }
+
+  gate.hidden = false;
+  appRoot.hidden = true;
+  window.setTimeout(() => input?.focus(), 60);
+
+  toggleBtn?.addEventListener("click", () => {
+    if (!input) return;
+    const isPw = input.type === "password";
+    input.type = isPw ? "text" : "password";
+    toggleBtn.textContent = isPw ? "Hide" : "Show";
+  });
+
+  input?.addEventListener("input", () => {
+    if (errEl) errEl.textContent = "";
+    if (statusEl) statusEl.hidden = true;
+  });
+
+  form?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!input) return;
+    const entered = input.value.trim();
+    if (!entered) {
+      if (errEl) errEl.textContent = "Please enter the 8-digit Owner Security PIN.";
+      return;
+    }
+    if (!verifySiteSecurityPin(entered)) {
+      if (statusEl) {
+        statusEl.textContent = "Incorrect Security PIN. Please try again.";
+        statusEl.hidden = false;
+      }
+      input.value = "";
+      input.focus();
+      return;
+    }
+    input.value = "";
+    markSitePinUnlocked();
+    gate.hidden = true;
+    appRoot.hidden = false;
+  });
+}
+
 async function initDashboardShell(): Promise<void> {
+  // Require Security PIN gate before accessing the dashboard workspace
+  enforceDashboardPinGate();
+
   // Enforce authentication guard (Owner/Manager or active RBAC Staff account)
   const session = await hydrateOwnerSessionAsync();
   if (!isSessionAuthenticated(session)) {
@@ -341,7 +410,7 @@ async function initDashboardShell(): Promise<void> {
           : session.role === "supervisor"
           ? "Supervisor"
           : "Owner/Manager";
-      roleHintEl.textContent = `${roleLabel} \u2022 Avatar`;
+      roleHintEl.textContent = roleLabel;
     }
   }
 

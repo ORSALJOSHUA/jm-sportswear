@@ -18,17 +18,29 @@ import {
   appendAuditLog,
   appendLogbookEntry,
   createEmptyFulfillmentChecklist,
+  findOrCreateCustomer,
   getSelectedOrder,
+  hasDuplicatePaymentReference,
+  normalizePaymentRef,
   pushNotification,
+  recordManualOrderPayment,
   syncCustomOrderInventory,
 } from "../store/systemStore";
-import type { CustomOrder, SizeBreakdown } from "../types/system.types";
-import { computeOrderTotals } from "../utils/calculations";
+import type {
+  CustomOrder,
+  PaymentMethod,
+  SizeBreakdown,
+} from "../types/system.types";
+import {
+  computeOrderPaymentStatus,
+  computeOrderTotals,
+} from "../utils/calculations";
 import { copyToClipboard, handleImagePreviewClick } from "../utils/dom";
 import {
   formatPeso,
   formatSizeSummary,
   formatStageEcommerce,
+  getTodayIsoDate,
 } from "../utils/formatters";
 import { compressImageFile } from "../utils/imageCompressor";
 import { logError } from "../utils/logger";
@@ -144,11 +156,20 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
         ? draftNewTemplateName
         : activeOrder.jerseyTemplateName;
 
-    const latestOrderPayment = activeOrder
-      ? ctx.state.salesLogbook.find(
+    const orderPayments = activeOrder
+      ? (ctx.state.salesLogbook || []).filter(
           (entry) => entry.orderId === `#${activeOrder.id}`
         )
-      : undefined;
+      : [];
+    const orderPaymentStatus = activeOrder
+      ? computeOrderPaymentStatus(activeOrder.totalAmount, activeOrder.amountPaid)
+      : "Unpaid";
+    const orderPayTagClass =
+      orderPaymentStatus === "Fully Paid"
+        ? "tag-green"
+        : orderPaymentStatus === "Partially Paid"
+        ? "tag-amber"
+        : "tag-red";
     const activeOrderLink = activeOrder
       ? (ctx.state.paymentVerificationLinks || []).find(
           (l) =>
@@ -164,6 +185,70 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
             sub.status === "Pending Verification"
         )
       : undefined;
+
+    const customerPickerOptions = (ctx.state.customers || [])
+      .map((c) => {
+        const sel =
+          formMode === "edit" && activeOrder?.customerId === c.id
+            ? "selected"
+            : "";
+        return `<option value="${c.id}" ${sel}>${c.fullName}${
+          c.contactNumber ? ` (${c.contactNumber})` : ""
+        }</option>`;
+      })
+      .join("");
+
+    const storePaymentLink = (ctx.state.storePaymentLink || "").trim();
+    const storePaymentLinkLabel =
+      ctx.state.storePaymentLinkLabel ||
+      "Official JM Maker Customer Payment Link";
+
+    const storePayLinkBoxHtml = storePaymentLink
+      ? `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;margin-bottom:10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-color);font-size:0.79rem;">
+          <div style="min-width:0;flex:1;">
+            <strong style="color:var(--text-primary);display:block;">${storePaymentLinkLabel}</strong>
+            <a href="${storePaymentLink}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-red);font-weight:600;word-break:break-all;font-size:0.76rem;">${storePaymentLink}</a>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" id="posCopyStorePayLinkBtn" class="btn btn-red btn-sm">Copy Payment Link</button>
+            <a href="${storePaymentLink}" target="_blank" rel="noopener noreferrer" class="btn btn-light btn-sm" style="text-decoration:none;">Open &#8599;</a>
+          </div>
+        </div>`
+      : `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 12px;margin-bottom:10px;border-radius:8px;background:var(--bg-subtle);border:1px dashed var(--border-strong);font-size:0.77rem;">
+          <span style="color:var(--text-muted);">No store customer payment link configured yet.</span>
+          <button type="button" id="posConfigurePayLinkBtn" class="btn btn-light btn-sm">Set Payment Link &rarr;</button>
+        </div>`;
+
+    const orderPaymentHistoryRowsHtml =
+      orderPayments.length > 0
+        ? orderPayments
+            .map(
+              (p) => `<tr>
+                <td style="white-space:nowrap;"><strong>${p.isoDate}</strong><br/><small style="color:var(--text-muted);">${p.logNo}</small></td>
+                <td><span class="module-tag tag-blue">${p.paymentType}</span></td>
+                <td><strong>${p.paymentMethod || "Cash"}</strong>${
+                p.referenceNumber
+                  ? `<br/><small style="color:var(--text-muted);">Ref: <code>${p.referenceNumber}</code></small>`
+                  : ""
+              }</td>
+                <td><strong style="color:var(--green-text);">${formatPeso(
+                  p.amountPaid,
+                  true
+                )}</strong></td>
+                <td>${
+                  p.balanceRemaining === 0
+                    ? `<span style="color:var(--green-text);font-weight:600;">\u20B10.00</span>`
+                    : `<strong style="color:var(--brand-red);">${formatPeso(
+                        p.balanceRemaining,
+                        true
+                      )}</strong>`
+                }</td>
+              </tr>`
+            )
+            .join("")
+        : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:12px;">No payments recorded for Order #${
+            activeOrder?.id || ""
+          } yet.</td></tr>`;
 
     const displayAutoTotal = computed.totalAmount;
     const displayPaid =
@@ -183,10 +268,8 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
     const rightPanelHtml = activeOrder
       ? `<section class="module-card">
           <div class="module-top">
-            <h2>Checkout &amp; Payment Confirmation</h2>
-            <span class="module-tag ${
-              balance === 0 ? "tag-green" : "tag-red"
-            }">${balance === 0 ? "Paid in Full" : "Balance Due"}</span>
+            <h2>Checkout, Payment Recording &amp; Payment Link</h2>
+            <span class="module-tag ${orderPayTagClass}">${orderPaymentStatus}</span>
           </div>
 
           <div class="spec-body">
@@ -217,50 +300,123 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
             ? ` &bull; Assigned: <strong>${assignedStaffObj.fullName}</strong>`
             : ""
         }</p>
+            ${
+              activeOrder.designDetails || activeOrder.orderNotes
+                ? `<p class="spec-subdetail" style="padding:7px 9px;border-radius:6px;background:var(--bg-subtle);border:1px solid var(--border-color);">
+                    ${
+                      activeOrder.designDetails
+                        ? `<strong>Design Specs:</strong> ${activeOrder.designDetails}`
+                        : ""
+                    }${
+                    activeOrder.designDetails && activeOrder.orderNotes
+                      ? "<br/>"
+                      : ""
+                  }${
+                    activeOrder.orderNotes
+                      ? `<strong>Order Notes:</strong> ${activeOrder.orderNotes}`
+                      : ""
+                  }
+                  </p>`
+                : ""
+            }
 
             <div class="pos-billing-box">
               <div>
-                <span class="billing-caption">Order Total &amp; Remaining Balance</span>
+                <span class="billing-caption">Order Total, Paid &amp; Remaining Balance</span>
                 <div class="billing-figures">
                   <strong class="total-figure">${formatPeso(
-                    activeOrder.totalAmount
+                    activeOrder.totalAmount,
+                    true
                   )}</strong>
                   <span class="balance-figure ${
                     balance === 0 ? "paid-clear" : ""
                   }">
                     ${
-                      balance === 0
-                        ? "Paid in Full"
-                        : `Balance: ${formatPeso(balance)}`
+                      orderPaymentStatus === "Fully Paid"
+                        ? "Fully Paid"
+                        : `${orderPaymentStatus} • Bal: ${formatPeso(
+                            balance,
+                            true
+                          )}`
                     }
                   </span>
                 </div>
-                <span style="font-size:0.77rem;color:var(--text-secondary);">Paid so far: <strong>${formatPeso(
-                  activeOrder.amountPaid
+                <span style="font-size:0.77rem;color:var(--text-secondary);">Total Paid: <strong>${formatPeso(
+                  activeOrder.amountPaid,
+                  true
                 )}</strong>${
           (activeOrder.discountAmount || 0) > 0
             ? ` &bull; Discount applied: <strong>${formatPeso(
-                activeOrder.discountAmount || 0
+                activeOrder.discountAmount || 0,
+                true
               )}</strong>`
             : ""
         }</span>
               </div>
               <button type="button" id="posPrintReceiptBtn" class="btn btn-receipt">
-                Print Invoice
+                Print Receipt / Invoice
               </button>
             </div>
 
-            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;margin-bottom:12px;border-radius:8px;background:var(--bg-card);border:1px solid ${
+            ${storePayLinkBoxHtml}
+
+            ${
+              balance > 0 && activeOrder.stage !== "Cancelled"
+                ? `<form id="posRecordPaymentForm" novalidate style="padding:11px 12px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border-color);margin-bottom:8px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                      <strong style="font-size:0.82rem;color:var(--text-primary);">Record Manual Payment (Downpayment / Partial / Full)</strong>
+                      <span style="font-size:0.73rem;color:var(--brand-red);font-weight:700;">Max: ${formatPeso(
+                        balance,
+                        true
+                      )}</span>
+                    </div>
+                    <div class="form-grid-3">
+                      <div class="field">
+                        <label for="posPayAmountInput">Amount Received (\u20B1) *</label>
+                        <input type="number" id="posPayAmountInput" min="1" max="${balance}" step="0.01" value="${balance}" required />
+                      </div>
+                      <div class="field">
+                        <label for="posPayMethodSelect">Payment Method</label>
+                        <select id="posPayMethodSelect">
+                          <option value="Cash">Cash</option>
+                          <option value="GCash">GCash (Ref # Required)</option>
+                          <option value="Bank Transfer">Bank Transfer</option>
+                          <option value="Maya">Maya</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="posPayDateInput">Payment Date</label>
+                        <input type="date" id="posPayDateInput" value="${getTodayIsoDate()}" />
+                      </div>
+                    </div>
+                    <div class="form-grid-2">
+                      <div class="field">
+                        <label for="posPayRefInput">GCash / Payment Reference Number</label>
+                        <input type="text" id="posPayRefInput" placeholder="Required for GCash (e.g., 902184756123)" />
+                      </div>
+                      <div class="field">
+                        <label for="posPayRemarksInput">Payment Notes (Optional)</label>
+                        <input type="text" id="posPayRemarksInput" placeholder="e.g., 50% downpayment or 2nd installment" />
+                      </div>
+                    </div>
+                    <div class="module-footer-actions">
+                      <button type="submit" class="btn btn-red btn-sm">+ Record Payment</button>
+                    </div>
+                  </form>`
+                : ""
+            }
+
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;margin-bottom:8px;border-radius:8px;background:var(--bg-card);border:1px solid ${
               pendingProofForOrder
                 ? "var(--brand-red-border)"
                 : "var(--border-color)"
             };font-size:0.79rem;">
               <div style="display:flex;flex-direction:column;gap:2px;">
-                <strong style="color:var(--text-primary);">Buyer Payment Verification Link</strong>
+                <strong style="color:var(--text-primary);">Buyer Proof Upload Link</strong>
                 <span style="color:var(--text-muted);font-size:0.75rem;">
                   ${
                     pendingProofForOrder
-                      ? `<span style="color:var(--brand-red);font-weight:700;">Pending Proof ${pendingProofForOrder.submissionCode}</span> (Ref: ${pendingProofForOrder.referenceNumber}) awaiting your approval`
+                      ? `<span style="color:var(--brand-red);font-weight:700;">Pending Proof ${pendingProofForOrder.submissionCode}</span> (Ref: ${pendingProofForOrder.referenceNumber}) awaiting approval`
                       : activeOrderLink
                       ? `Active direct link ready for <strong>${
                           activeOrder.clientName
@@ -269,8 +425,8 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
                           true
                         )})`
                       : balance > 0
-                      ? `Generate a direct upload link for <strong>${activeOrder.clientName}</strong> (no buyer login needed)`
-                      : "Order is paid in full — manage payment proofs in Payment Proofs"
+                      ? `Generate a unique upload link so <strong>${activeOrder.clientName}</strong> can send their receipt screenshot`
+                      : "Order is fully paid — view proof records in Payment Proofs"
                   }
                 </span>
               </div>
@@ -279,42 +435,35 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
                   pendingProofForOrder
                     ? `<button type="button" id="posGoPaymentProofsBtn" class="btn btn-red btn-sm">Review &amp; Approve &rarr;</button>`
                     : activeOrderLink
-                    ? `<button type="button" id="posQuickCopyLinkBtn" data-copy-order-token="${activeOrderLink.token}" class="btn btn-red btn-sm">Copy Buyer Link</button>
+                    ? `<button type="button" id="posQuickCopyLinkBtn" data-copy-order-token="${activeOrderLink.token}" class="btn btn-red btn-sm">Copy Upload Link</button>
                        <button type="button" id="posGoPaymentProofsBtn" class="btn btn-light btn-sm">Payment Proofs &rarr;</button>`
                     : balance > 0
-                    ? `<button type="button" id="posQuickGenerateLinkBtn" class="btn btn-red btn-sm">+ Send Proof Link</button>
+                    ? `<button type="button" id="posQuickGenerateLinkBtn" class="btn btn-red btn-sm">+ Send Upload Link</button>
                        <button type="button" id="posGoPaymentProofsBtn" class="btn btn-light btn-sm">Payment Proofs &rarr;</button>`
                     : `<button type="button" id="posGoPaymentProofsBtn" class="btn btn-light btn-sm">Payment Proofs &rarr;</button>`
                 }
               </div>
             </div>
 
-            ${
-              latestOrderPayment
-                ? `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;margin-bottom:10px;background:var(--bg-subtle);border:1px solid var(--border-color);border-radius:8px;font-size:0.79rem;">
-                    <span>Latest Payment: <strong>${formatPeso(
-                      latestOrderPayment.amountPaid,
-                      true
-                    )}</strong> via <strong>${
-                    latestOrderPayment.paymentMethod || "Cash"
-                  }</strong>${
-                    latestOrderPayment.referenceNumber
-                      ? ` (Ref: <code>${latestOrderPayment.referenceNumber}</code>)`
-                      : ""
-                  }</span>
-                    ${
-                      latestOrderPayment.paymentProofImage
-                        ? `<button type="button" class="proof-inline-chip" data-preview-src="${latestOrderPayment.paymentProofImage}" data-preview-title="Payment Proof — ${latestOrderPayment.logNo}">
-                            <img src="${latestOrderPayment.paymentProofImage}" alt="Proof" />
-                            <span>View Proof</span>
-                          </button>`
-                        : ""
-                    }
-                  </div>`
-                : `<p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:10px;">
-                    No payment recorded yet for Order #${activeOrder.id}. Send a Payment Verification Link above or review proofs in <strong>Payment Proofs</strong>.
-                  </p>`
-            }
+            <div>
+              <span class="matrix-title" style="margin-bottom:5px;">Order Payment History (${
+                orderPayments.length
+              } Payment${orderPayments.length === 1 ? "" : "s"})</span>
+              <div class="table-scroll">
+                <table class="clean-table">
+                  <thead>
+                    <tr>
+                      <th>Date / Txn</th>
+                      <th>Type</th>
+                      <th>Method &amp; Ref #</th>
+                      <th>Amount</th>
+                      <th>Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody>${orderPaymentHistoryRowsHtml}</tbody>
+                </table>
+              </div>
+            </div>
 
             <div class="module-footer-actions">
               <button type="button" class="btn btn-light btn-sm" id="posOpenFulfillmentBtn">
@@ -381,9 +530,20 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
           </div>
 
           <form id="posSpecsEditorForm" novalidate>
+            ${
+              (ctx.state.customers || []).length > 0
+                ? `<div class="field">
+                    <label for="posCustomerPicker">Select Existing Customer (Optional — auto-fills name &amp; contact)</label>
+                    <select id="posCustomerPicker">
+                      <option value="">— Type New / Unlisted Customer Below —</option>
+                      ${customerPickerOptions}
+                    </select>
+                  </div>`
+                : ""
+            }
             <div class="form-grid-2">
               <div class="field">
-                <label for="posClientInput">Customer / Team Name</label>
+                <label for="posClientInput">Customer / Team Name *</label>
                 <input type="text" id="posClientInput" value="${
                   formMode === "create" || !activeOrder
                     ? ""
@@ -416,20 +576,39 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
 
             <div class="form-grid-2">
               <div class="field">
-                <label for="posColorwayInput">Colorway / Design Theme</label>
+                <label for="posColorwayInput">Colorway / Colors</label>
                 <input type="text" id="posColorwayInput" value="${
                   formMode === "create" || !activeOrder
                     ? ""
                     : activeOrder.colorway
-                }" placeholder="e.g., Red / Black" />
+                }" placeholder="e.g., Red / Black / Gold" />
               </div>
               <div class="field">
-                <label for="posPrintingInput">Print &amp; Personalization</label>
+                <label for="posPrintingInput">Printing Method &amp; Preferences</label>
                 <input type="text" id="posPrintingInput" value="${
                   formMode === "create" || !activeOrder
                     ? ""
                     : activeOrder.printingOption
-                }" placeholder="e.g., Team Logo + Name &amp; Number" />
+                }" placeholder="e.g., Full Sublimation + Player Name &amp; Number" />
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="posDesignDetailsInput">Design Details &amp; Specifications</label>
+                <input type="text" id="posDesignDetailsInput" value="${
+                  formMode === "create" || !activeOrder
+                    ? ""
+                    : activeOrder.designDetails || ""
+                }" placeholder="e.g., V-neck collar, chest crest, back sponsor logo" />
+              </div>
+              <div class="field">
+                <label for="posOrderNotesInput">Order Notes / Requested Changes</label>
+                <input type="text" id="posOrderNotesInput" value="${
+                  formMode === "create" || !activeOrder
+                    ? ""
+                    : activeOrder.orderNotes || ""
+                }" placeholder="e.g., Rush pickup Friday, jersey #7 captain badge" />
               </div>
             </div>
 
@@ -493,14 +672,34 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
               <div class="field">
                 <label for="posInitialPaidInput">${
                   formMode === "create" || !activeOrder
-                    ? "Initial Cash Deposit (\u20B1)"
-                    : "Amount Paid (\u20B1)"
+                    ? "Initial Payment / Downpayment (\u20B1)"
+                    : "Total Paid So Far (\u20B1)"
                 }</label>
                 <input type="number" id="posInitialPaidInput" min="0" value="${displayPaid}" ${
       formMode === "edit" && activeOrder ? "readonly" : ""
     } />
               </div>
             </div>
+
+            ${
+              formMode === "create" || !activeOrder
+                ? `<div class="form-grid-2">
+                    <div class="field">
+                      <label for="posInitPayMethodSelect">Initial Payment Method</label>
+                      <select id="posInitPayMethodSelect">
+                        <option value="Cash">Cash</option>
+                        <option value="GCash">GCash (Ref # Required if &gt; \u20B10)</option>
+                        <option value="Bank Transfer">Bank Transfer</option>
+                        <option value="Maya">Maya</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="posInitPayRefInput">Initial Payment Reference # (GCash/Bank)</label>
+                      <input type="text" id="posInitPayRefInput" placeholder="Enter GCash/bank ref if paying now" />
+                    </div>
+                  </div>`
+                : ""
+            }
 
             <div
               id="posLiveCalcSummary"
@@ -634,6 +833,24 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
       return;
     }
 
+    if (target.id === "posCustomerPicker") {
+      const custId = (target as HTMLSelectElement).value;
+      const found = (ctx.state.customers || []).find((c) => c.id === custId);
+      if (found) {
+        const nameInput = document.getElementById(
+          "posClientInput"
+        ) as HTMLInputElement | null;
+        const contactInput = document.getElementById(
+          "posClientContactInput"
+        ) as HTMLInputElement | null;
+        if (nameInput) nameInput.value = found.fullName;
+        if (contactInput && found.contactNumber) {
+          contactInput.value = found.contactNumber;
+        }
+      }
+      return;
+    }
+
     if (target.id === "posOrderPicker") {
       ctx.state.selectedOrderId = (target as HTMLSelectElement).value;
       formMode = "edit";
@@ -696,6 +913,20 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
         ctx.refreshAll();
         ctx.showToast(`Removed jersey template from Order #${order.id}.`);
       }
+      return;
+    }
+
+    if (target.id === "posCopyStorePayLinkBtn") {
+      const url = (ctx.state.storePaymentLink || "").trim();
+      if (url) {
+        await copyToClipboard(url);
+        ctx.showToast("Store customer payment link copied to clipboard!");
+      }
+      return;
+    }
+
+    if (target.id === "posConfigurePayLinkBtn") {
+      ctx.navigateTo("payment-proofs", getSelectedOrder(ctx.state)?.id);
       return;
     }
 
@@ -817,6 +1048,15 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
             true
           )}</p>
           <p><strong>Balance Due:</strong> ${formatPeso(bal, true)}</p>
+          <p><strong>Payment Status:</strong> ${computeOrderPaymentStatus(
+            order.totalAmount,
+            order.amountPaid
+          )}</p>
+          ${
+            ctx.state.storePaymentLink
+              ? `<p style="margin-top:8px;"><strong>Customer Payment Link:</strong> ${ctx.state.storePaymentLink}</p>`
+              : ""
+          }
         </div>
       `);
     }
@@ -824,9 +1064,60 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
 
   container?.addEventListener("submit", (e) => {
     const form = e.target as HTMLFormElement;
+
+    if (form.id === "posRecordPaymentForm") {
+      e.preventDefault();
+      const activeOrder = getSelectedOrder(ctx.state);
+      if (!activeOrder) return;
+
+      const amount = Number(
+        (document.getElementById("posPayAmountInput") as HTMLInputElement)
+          ?.value || 0
+      );
+      const paymentMethod = (
+        (document.getElementById("posPayMethodSelect") as HTMLSelectElement)
+          ?.value || "Cash"
+      ) as PaymentMethod;
+      const paymentDate =
+        (document.getElementById("posPayDateInput") as HTMLInputElement)
+          ?.value || getTodayIsoDate();
+      const referenceNumber =
+        (document.getElementById("posPayRefInput") as HTMLInputElement)
+          ?.value || "";
+      const remarks =
+        (document.getElementById("posPayRemarksInput") as HTMLInputElement)
+          ?.value || "";
+
+      const res = recordManualOrderPayment(ctx.state, {
+        orderId: activeOrder.id,
+        amount,
+        paymentMethod,
+        referenceNumber,
+        paymentDate,
+        remarks,
+      });
+
+      if (!res.success || !res.entry) {
+        ctx.showToast(res.error || "Could not record payment.");
+        return;
+      }
+
+      ctx.refreshAll();
+      ctx.showToast(
+        `Recorded ${res.entry.paymentType} of ${formatPeso(
+          amount,
+          true
+        )} via ${paymentMethod} — Status: ${res.paymentStatus}.`
+      );
+      return;
+    }
+
     if (form.id !== "posSpecsEditorForm") return;
     e.preventDefault();
 
+    const selectedCustomerId =
+      (document.getElementById("posCustomerPicker") as HTMLSelectElement | null)
+        ?.value || undefined;
     const clientName = (
       document.getElementById("posClientInput") as HTMLInputElement
     ).value.trim();
@@ -848,6 +1139,14 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
       (
         document.getElementById("posPrintingInput") as HTMLInputElement
       ).value.trim() || "Full Sublimation";
+    const designDetails = (
+      (document.getElementById("posDesignDetailsInput") as HTMLInputElement | null)
+        ?.value || ""
+    ).trim();
+    const orderNotes = (
+      (document.getElementById("posOrderNotesInput") as HTMLInputElement | null)
+        ?.value || ""
+    ).trim();
     const rawDiscount = Math.max(
       0,
       Number(
@@ -866,29 +1165,75 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
       return;
     }
 
+    const linkedCustomer = findOrCreateCustomer(ctx.state, {
+      customerId: selectedCustomerId,
+      fullName: clientName,
+      contactNumber: clientContact,
+    });
+
     const activeOrder = getSelectedOrder(ctx.state);
     if (formMode === "create" || !activeOrder) {
       const nextId = generateNextFourDigitOrderId(ctx.state);
-      const downpayment = Math.min(
-        computed.totalAmount,
-        Math.max(
-          0,
-          Number(
-            (
-              document.getElementById(
-                "posInitialPaidInput"
-              ) as HTMLInputElement
-            ).value
-          ) || 0
-        )
+      const rawDeposit = Math.max(
+        0,
+        Number(
+          (
+            document.getElementById("posInitialPaidInput") as HTMLInputElement
+          )?.value
+        ) || 0
       );
+      if (rawDeposit > computed.totalAmount) {
+        ctx.showToast(
+          `Initial payment (${formatPeso(
+            rawDeposit,
+            true
+          )}) cannot exceed Net Order Total (${formatPeso(
+            computed.totalAmount,
+            true
+          )}).`
+        );
+        return;
+      }
+
+      const initPayMethod = (
+        (
+          document.getElementById(
+            "posInitPayMethodSelect"
+          ) as HTMLSelectElement | null
+        )?.value || "Cash"
+      ) as PaymentMethod;
+      const initPayRef = normalizePaymentRef(
+        (
+          document.getElementById(
+            "posInitPayRefInput"
+          ) as HTMLInputElement | null
+        )?.value || ""
+      );
+
+      if (rawDeposit > 0 && initPayMethod === "GCash" && initPayRef.length < 4) {
+        ctx.showToast(
+          "Please enter the customer's GCash reference number (min. 4 characters) for a GCash deposit."
+        );
+        return;
+      }
+      if (rawDeposit > 0 && initPayRef && hasDuplicatePaymentReference(ctx.state, initPayRef)) {
+        ctx.showToast(
+          `Duplicate payment reference number "${initPayRef}" has already been recorded.`
+        );
+        return;
+      }
+
+      const downpayment = Math.min(computed.totalAmount, rawDeposit);
       const newOrder: CustomOrder = {
         id: nextId,
+        customerId: linkedCustomer?.id,
         clientName,
         clientContact,
         sublimationType,
+        designDetails,
         colorway,
         printingOption,
+        orderNotes,
         unitPrice,
         sizes,
         totalQty: computed.totalQty,
@@ -899,7 +1244,7 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
         specsVerified: false,
         fulfillmentChecklist: createEmptyFulfillmentChecklist(),
         assignedStaffId,
-        createdAt: new Date().toISOString().slice(0, 10),
+        createdAt: getTodayIsoDate(),
         jerseyTemplateImage: draftNewTemplateImg,
         jerseyTemplateName: draftNewTemplateName,
       };
@@ -912,6 +1257,7 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
         const bal = Math.max(0, newOrder.totalAmount - downpayment);
         appendLogbookEntry(ctx.state, {
           orderId: `#${newOrder.id}`,
+          customerId: linkedCustomer?.id,
           clientName: newOrder.clientName,
           particulars: `${newOrder.sublimationType} (${formatSizeSummary(
             newOrder.sizes
@@ -919,21 +1265,22 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
           qty: newOrder.totalQty,
           unitPrice: newOrder.unitPrice,
           paymentType: bal === 0 ? "Full Payment" : "Downpayment",
-          paymentMethod: "Cash",
+          paymentMethod: initPayMethod,
+          referenceNumber: initPayRef || undefined,
           amountPaid: downpayment,
           balanceRemaining: bal,
           remarks:
             computed.discountAmount > 0
-              ? `Initial cash deposit (Discount: ${formatPeso(
+              ? `Initial ${initPayMethod} deposit (Discount: ${formatPeso(
                   computed.discountAmount
                 )})`
-              : "Initial cash deposit on order creation",
+              : `Initial ${initPayMethod} deposit on order creation`,
         });
       }
 
       pushNotification(ctx.state, {
         title: `New Order Placed — Order #${newOrder.id}`,
-        message: `${newOrder.clientName} (${newOrder.totalQty} pcs) is ready for Step 1: Review Order.`,
+        message: `${newOrder.clientName} (${newOrder.totalQty} pcs) is ready for Step 1: Order Received.`,
         category: "Orders & Payments",
         severity: "info",
         targetPage: "workflow",
@@ -954,6 +1301,14 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
           actionType: "order_update",
           relatedOrderId: newOrder.id,
           staffMemberId: assignedStaffId,
+          recordAffected: `Order #${newOrder.id}`,
+          updatedValue: `${newOrder.totalQty} pcs | Total ${formatPeso(
+            newOrder.totalAmount,
+            true
+          )} | ${computeOrderPaymentStatus(
+            newOrder.totalAmount,
+            newOrder.amountPaid
+          )}`,
         }
       );
       formMode = "edit";
@@ -962,11 +1317,34 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
         `Order #${newOrder.id} (${newOrder.clientName}) placed successfully.`
       );
     } else {
+      if (computed.totalAmount < activeOrder.amountPaid) {
+        ctx.showToast(
+          `Cannot lower Order Total (${formatPeso(
+            computed.totalAmount,
+            true
+          )}) below Amount Already Paid (${formatPeso(
+            activeOrder.amountPaid,
+            true
+          )}).`
+        );
+        return;
+      }
+
+      const prevSnapshot = `${activeOrder.totalQty} pcs (${formatSizeSummary(
+        activeOrder.sizes
+      )}) | ${activeOrder.colorway} | Total ${formatPeso(
+        activeOrder.totalAmount,
+        true
+      )}`;
+
+      activeOrder.customerId = linkedCustomer?.id || activeOrder.customerId;
       activeOrder.clientName = clientName;
       activeOrder.clientContact = clientContact;
       activeOrder.sublimationType = sublimationType;
+      activeOrder.designDetails = designDetails;
       activeOrder.colorway = colorway;
       activeOrder.printingOption = printingOption;
+      activeOrder.orderNotes = orderNotes;
       activeOrder.unitPrice = unitPrice;
       activeOrder.sizes = sizes;
       activeOrder.totalQty = computed.totalQty;
@@ -1001,6 +1379,14 @@ export function initPosSpecsModule(ctx: ModuleContext): { render: () => void } {
           actionType: "order_update",
           relatedOrderId: activeOrder.id,
           staffMemberId: assignedStaffId,
+          recordAffected: `Order #${activeOrder.id}`,
+          previousValue: prevSnapshot,
+          updatedValue: `${activeOrder.totalQty} pcs (${formatSizeSummary(
+            activeOrder.sizes
+          )}) | ${activeOrder.colorway} | Total ${formatPeso(
+            activeOrder.totalAmount,
+            true
+          )}`,
         }
       );
       ctx.refreshAll();

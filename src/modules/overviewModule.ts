@@ -9,6 +9,7 @@ import { getSelectedOrder } from "../store/systemStore";
 import type { PageId } from "../types/system.types";
 import {
   computeMonthlyRevenue,
+  computeOrderPaymentStatus,
   computeSalesRevenueBreakdown,
   computeStockStatus,
 } from "../utils/calculations";
@@ -20,7 +21,12 @@ import {
 } from "../utils/formatters";
 import type { ModuleContext } from "./moduleTypes";
 
-const STEP_LABELS = ["1. Review", "2. Prepare", "3. Check", "4. Complete"];
+const STEP_LABELS = [
+  "1. Order Received",
+  "2. Production",
+  "3. Quality Inspection",
+  "4. Ready for Release",
+];
 
 export function initOverviewModule(ctx: ModuleContext): { render: () => void } {
   const container = document.getElementById("overviewPageContent");
@@ -166,9 +172,15 @@ export function initOverviewModule(ctx: ModuleContext): { render: () => void } {
                   )}</strong>
                   <span class="balance-figure ${
                     balance === 0 ? "paid-clear" : ""
-                  }">${
-          balance === 0 ? "Paid in Full" : `Balance Due: ${formatPeso(balance)}`
-        }</span>
+                  }">${(() => {
+          const paySt = computeOrderPaymentStatus(
+            order.totalAmount,
+            order.amountPaid
+          );
+          return paySt === "Fully Paid"
+            ? "Fully Paid"
+            : `${paySt} • Bal: ${formatPeso(balance)}`;
+        })()}</span>
                 </div>
               </div>
               <button type="button" class="btn btn-red btn-sm" data-goto="pos-specs">
@@ -313,7 +325,11 @@ export function initOverviewModule(ctx: ModuleContext): { render: () => void } {
               <small style="display:block;color:var(--text-muted);font-size:0.73rem;margin-top:2px;">
                 Cash: ${formatPeso(revBreakdown.cashTotal)} &bull; GCash: ${formatPeso(
       revBreakdown.gcashTotal
-    )} &bull; Bank: ${formatPeso(revBreakdown.bankTotal)}
+    )}${
+      revBreakdown.mayaTotal > 0
+        ? ` &bull; Maya: ${formatPeso(revBreakdown.mayaTotal)}`
+        : ""
+    } &bull; Bank: ${formatPeso(revBreakdown.bankTotal)}
               </small>
             </div>
             <div class="backup-block">

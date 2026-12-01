@@ -11,13 +11,14 @@ import {
 } from "../config/constants";
 import type {
   AuditLogRow,
+  CustomerRow,
   CustomOrderRow,
   InventoryItemRow,
+  InventoryMovementRow,
   NotificationRow,
   OrderFulfillmentChecklistRow,
   OrderSizeItemRow,
   OwnerProfileRow,
-  PaymentAccountRow,
   PaymentProofSubmissionRow,
   PaymentVerificationLinkRow,
   SalesLogbookRow,
@@ -26,13 +27,14 @@ import type {
 } from "../types/database.types";
 import type {
   AuditLogEntry,
+  CustomerRecord,
   CustomOrder,
   FulfillmentChecklist,
   InventoryItem,
+  InventoryMovementEntry,
   NotificationCategory,
   OwnerAvatarConfig,
   OwnerNotification,
-  PaymentAccountInstruction,
   PaymentProofSubmission,
   PaymentVerificationLink,
   SalesLogbookEntry,
@@ -122,20 +124,41 @@ export function mapChecklistRowToDomain(
   };
 }
 
+export function mapCustomerRowToDomain(row: CustomerRow): CustomerRecord {
+  return {
+    id: row.customer_code,
+    dbId: row.id,
+    customerCode: row.customer_code,
+    fullName: row.full_name,
+    contactNumber: row.contact_number || "",
+    email: row.email || "",
+    organization: row.organization || "",
+    notes: row.notes || "",
+    createdAt: formatDbTimestamp(row.created_at),
+  };
+}
+
 export function mapOrderRowToDomain(
   row: CustomOrderRow,
   sizeRows: OrderSizeItemRow[],
   checklistRow?: OrderFulfillmentChecklistRow | null,
-  staffUuidToCode?: Map<string, string>
+  staffUuidToCode?: Map<string, string>,
+  customerUuidToCode?: Map<string, string>
 ): CustomOrder {
   return {
     id: row.order_code,
     dbId: row.id,
+    customerId:
+      row.customer_id && customerUuidToCode
+        ? customerUuidToCode.get(row.customer_id)
+        : undefined,
     clientName: row.client_name,
     clientContact: row.client_contact || "",
     sublimationType: row.sublimation_type,
+    designDetails: row.design_details || "",
     colorway: row.colorway,
     printingOption: row.printing_option,
+    orderNotes: row.order_notes || "",
     unitPrice: Number(row.unit_price),
     sizes: mapSizeRowsToBreakdown(sizeRows),
     totalQty: Number(row.total_qty),
@@ -167,6 +190,10 @@ export function mapInventoryRowToDomain(
     dbId: row.id,
     itemName: row.item_name,
     category: row.category,
+    productSubcategory: row.product_subcategory || "Stock Jersey",
+    description: row.product_description || "",
+    sizeInfo: row.size_info || "Assorted",
+    colorInfo: row.color_info || "Standard",
     linkedOrderId: row.linked_order_id
       ? orderUuidToCode.get(row.linked_order_id)
       : undefined,
@@ -178,17 +205,33 @@ export function mapInventoryRowToDomain(
   };
 }
 
-export function mapPaymentAccountRowToDomain(
-  row: PaymentAccountRow
-): PaymentAccountInstruction {
+export function mapInventoryMovementRowToDomain(
+  row: InventoryMovementRow,
+  invUuidToSku?: Map<string, string>,
+  orderUuidToCode?: Map<string, string>
+): InventoryMovementEntry {
   return {
-    id: row.id,
-    method: row.method,
-    providerName: row.provider_name,
-    accountName: row.account_name,
-    accountNumber: row.account_number,
-    instructions: row.instructions,
-    active: row.is_active,
+    id: row.movement_code,
+    dbId: row.id,
+    movementCode: row.movement_code,
+    inventoryItemId:
+      row.inventory_item_id && invUuidToSku
+        ? invUuidToSku.get(row.inventory_item_id)
+        : undefined,
+    relatedOrderId:
+      row.related_order_id && orderUuidToCode
+        ? orderUuidToCode.get(row.related_order_id)
+        : undefined,
+    itemName: row.item_name,
+    movementType: row.movement_type,
+    qtyChange: Number(row.qty_change),
+    previousQty: Number(row.previous_qty),
+    newQty: Number(row.new_qty),
+    referenceCode: row.reference_code || "",
+    reason: row.reason || "",
+    actorName: row.actor_name || "JM Maker Owner/Manager",
+    timestamp: formatDbLogbookTimestamp(row.created_at),
+    isoDate: (row.created_at || "").slice(0, 10),
   };
 }
 
@@ -241,7 +284,8 @@ export function mapPaymentProofRowToDomain(
 
 export function mapSalesLogbookRowToDomain(
   row: SalesLogbookRow,
-  invUuidToSku: Map<string, string>
+  invUuidToSku: Map<string, string>,
+  customerUuidToCode?: Map<string, string>
 ): SalesLogbookEntry {
   return {
     dbId: row.id,
@@ -250,6 +294,10 @@ export function mapSalesLogbookRowToDomain(
     isoDate: row.transaction_date,
     orNumber: row.or_number,
     orderId: row.order_reference,
+    customerId:
+      row.customer_id && customerUuidToCode
+        ? customerUuidToCode.get(row.customer_id)
+        : undefined,
     clientName: row.client_name,
     particulars: row.particulars,
     productId: row.inventory_item_id
@@ -297,6 +345,9 @@ export function mapAuditLogRowToDomain(
     timestamp: formatDbTimestamp(row.created_at),
     module: row.module,
     action: row.action,
+    recordAffected: row.record_affected || "",
+    previousValue: row.previous_value || undefined,
+    updatedValue: row.updated_value || undefined,
     actorName: row.actor_name || "JM Maker Owner/Manager",
     actorRole: row.actor_role || "owner_manager",
     actionType: row.action_type || "system",

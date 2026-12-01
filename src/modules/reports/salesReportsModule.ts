@@ -31,6 +31,7 @@ import {
 import type { ModuleContext } from "../moduleTypes";
 import {
   aggregateProductSales,
+  buildInventoryCsvContent,
   buildMonthlySeries,
   buildPrintableSalesReportHtml,
   buildSalesCsvContent,
@@ -42,6 +43,8 @@ type ReportViewMode =
   | "WEEKLY"
   | "MONTHLY"
   | "ANNUAL"
+  | "PAYMENTS"
+  | "INVENTORY"
   | "LOGBOOK"
   | "CUSTOM";
 
@@ -70,6 +73,7 @@ export function initAnalyticsUtilitiesModule(ctx: ModuleContext): {
   let customFrom = `${todayIso.slice(0, 7)}-01`;
   let customTo = todayIso;
   let logbookSearch = "";
+  let paymentMethodFilter = "ALL";
   let confirmClearLocalData = false;
 
   function getFilteredEntries(): {
@@ -123,6 +127,25 @@ export function initAnalyticsUtilitiesModule(ctx: ModuleContext): {
           return true;
         }),
         activePeriodLabel: `Custom Range (${customFrom} to ${customTo})`,
+      };
+    }
+    if (viewMode === "PAYMENTS") {
+      return {
+        activeEntries: allEntries.filter(
+          (e) =>
+            paymentMethodFilter === "ALL" ||
+            (e.paymentMethod || "Cash") === paymentMethodFilter
+        ),
+        activePeriodLabel:
+          paymentMethodFilter === "ALL"
+            ? "Complete Payment History Report"
+            : `Payment History (${paymentMethodFilter})`,
+      };
+    }
+    if (viewMode === "INVENTORY") {
+      return {
+        activeEntries: allEntries,
+        activePeriodLabel: "Finished Goods Inventory & Stock Movement Report",
       };
     }
     const q = logbookSearch.trim().toLowerCase();
@@ -182,6 +205,12 @@ export function initAnalyticsUtilitiesModule(ctx: ModuleContext): {
             viewMode === "ANNUAL" ? "active" : ""
           }" data-report-mode="ANNUAL">Annual (${currentYear})</button>
           <button type="button" class="subnav-btn ${
+            viewMode === "PAYMENTS" ? "active" : ""
+          }" data-report-mode="PAYMENTS">Payment History</button>
+          <button type="button" class="subnav-btn ${
+            viewMode === "INVENTORY" ? "active" : ""
+          }" data-report-mode="INVENTORY">Inventory Report</button>
+          <button type="button" class="subnav-btn ${
             viewMode === "LOGBOOK" ? "active" : ""
           }" data-report-mode="LOGBOOK">Logbook (${allEntries.length})</button>
           <button type="button" class="subnav-btn ${
@@ -225,6 +254,253 @@ export function initAnalyticsUtilitiesModule(ctx: ModuleContext): {
         </div>
       </div>
     `;
+
+    if (viewMode === "PAYMENTS") {
+      const paymentRowsHtml =
+        activeEntries.length > 0
+          ? activeEntries
+              .map(
+                (entry) => `<tr>
+                  <td><strong>${entry.logNo}</strong><br/><small style="color:var(--text-muted);">${entry.orNumber}</small></td>
+                  <td>${entry.isoDate}<br/><small style="color:var(--text-muted);">${entry.dateTime}</small></td>
+                  <td><strong>${entry.clientName}</strong><br/><small style="color:var(--text-muted);">Ref: ${entry.orderId}</small></td>
+                  <td><span class="module-tag tag-blue">${entry.paymentType}</span></td>
+                  <td><strong>${entry.paymentMethod || "Cash"}</strong>${
+                  entry.referenceNumber
+                    ? `<br/><small style="color:var(--text-muted);">Ref #: <code>${entry.referenceNumber}</code></small>`
+                    : ""
+                }</td>
+                  <td><strong style="color:var(--green-text);">${formatPeso(
+                    entry.amountPaid,
+                    true
+                  )}</strong></td>
+                  <td>${
+                    entry.balanceRemaining === 0
+                      ? `<span class="status-pill status-available">Fully Paid</span>`
+                      : `<span class="status-pill status-pending">Bal: ${formatPeso(
+                          entry.balanceRemaining,
+                          true
+                        )}</span>`
+                  }</td>
+                </tr>`
+              )
+              .join("")
+          : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:18px;">No payment transactions recorded yet.</td></tr>`;
+
+      container.innerHTML = `
+        ${subnavHtml}
+        <div class="kpi-strip">
+          <div class="kpi-box">
+            <span class="kpi-label">Cash Collected</span>
+            <strong class="kpi-val kpi-green">${formatPeso(revBreakdown.cashTotal, true)}</strong>
+            <span class="kpi-meta">Direct cash payments</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">GCash Collected</span>
+            <strong class="kpi-val">${formatPeso(revBreakdown.gcashTotal, true)}</strong>
+            <span class="kpi-meta">Recorded with customer ref #</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Bank Transfer &amp; Maya</span>
+            <strong class="kpi-val">${formatPeso(
+              revBreakdown.bankTotal + revBreakdown.mayaTotal,
+              true
+            )}</strong>
+            <span class="kpi-meta">Bank: ${formatPeso(
+              revBreakdown.bankTotal
+            )} &bull; Maya: ${formatPeso(revBreakdown.mayaTotal)}</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Total Payment Records</span>
+            <strong class="kpi-val">${activeEntries.length}</strong>
+            <span class="kpi-meta">Total collected: ${formatPeso(
+              revBreakdown.totalRevenue,
+              true
+            )}</span>
+          </div>
+        </div>
+        <section class="module-card">
+          <div class="module-top">
+            <div>
+              <h2>Payment History Report</h2>
+              <p class="module-subtitle">Complete payment audit showing Cash, GCash reference numbers, installments, and remaining balances</p>
+            </div>
+            <div class="toolbar-group">
+              <label for="repPayMethodSelect">Method:</label>
+              <select id="repPayMethodSelect" class="toolbar-select">
+                <option value="ALL" ${paymentMethodFilter === "ALL" ? "selected" : ""}>All Methods</option>
+                <option value="Cash" ${paymentMethodFilter === "Cash" ? "selected" : ""}>Cash</option>
+                <option value="GCash" ${paymentMethodFilter === "GCash" ? "selected" : ""}>GCash</option>
+                <option value="Bank Transfer" ${paymentMethodFilter === "Bank Transfer" ? "selected" : ""}>Bank Transfer</option>
+                <option value="Maya" ${paymentMethodFilter === "Maya" ? "selected" : ""}>Maya</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>Log / OR No.</th>
+                  <th>Payment Date</th>
+                  <th>Customer / Order</th>
+                  <th>Payment Type</th>
+                  <th>Method &amp; Reference #</th>
+                  <th>Amount Paid</th>
+                  <th>Order Balance Status</th>
+                </tr>
+              </thead>
+              <tbody>${paymentRowsHtml}</tbody>
+            </table>
+          </div>
+        </section>
+      `;
+      return;
+    }
+
+    if (viewMode === "INVENTORY") {
+      const invItems = (ctx.state.inventory || []).filter(
+        (i) => i.category === "Stock Apparel"
+      );
+      const movements = ctx.state.inventoryMovements || [];
+      const totalStockVal = invItems.reduce(
+        (sum, i) => sum + (Number(i.qty) || 0) * (Number(i.unitPrice) || 0),
+        0
+      );
+      const totalStockQty = invItems.reduce(
+        (sum, i) => sum + (Number(i.qty) || 0),
+        0
+      );
+      const lowOutCount = invItems.filter(
+        (i) => computeStockStatus(i.qty, i.lowStockThreshold ?? 10) !== "In Stock"
+      ).length;
+
+      const invRowsHtml =
+        invItems.length > 0
+          ? invItems
+              .map((item) => {
+                const st = computeStockStatus(
+                  item.qty,
+                  item.lowStockThreshold ?? 10
+                );
+                const cls =
+                  st === "Out of Stock"
+                    ? "status-out"
+                    : st === "Low Stock"
+                    ? "status-low-warn"
+                    : "status-available";
+                return `<tr>
+                  <td><strong>${item.itemName}</strong><br/><small style="color:var(--text-muted);">${item.id}</small></td>
+                  <td>${item.productSubcategory || "Stock Jersey"}</td>
+                  <td>${item.sizeInfo || "Assorted"} &bull; ${
+                  item.colorInfo || "Standard"
+                }</td>
+                  <td><strong>${item.qty} pcs</strong></td>
+                  <td>${item.lowStockThreshold ?? 10} pcs</td>
+                  <td>${formatPeso(item.unitPrice, true)}</td>
+                  <td><strong>${formatPeso(
+                    item.qty * (item.unitPrice || 0),
+                    true
+                  )}</strong></td>
+                  <td><span class="status-pill ${cls}">${st}</span></td>
+                </tr>`;
+              })
+              .join("")
+          : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:18px;">No finished goods inventory items yet.</td></tr>`;
+
+      const movRowsHtml =
+        movements.length > 0
+          ? movements
+              .slice(0, 30)
+              .map(
+                (m) => `<tr>
+                  <td><strong>${m.movementCode}</strong><br/><small style="color:var(--text-muted);">${m.timestamp}</small></td>
+                  <td><strong>${m.itemName}</strong></td>
+                  <td><span class="module-tag tag-blue">${m.movementType}</span></td>
+                  <td><strong style="color:${
+                    m.qtyChange >= 0 ? "var(--green-text)" : "var(--brand-red)"
+                  };">${m.qtyChange > 0 ? `+${m.qtyChange}` : m.qtyChange} pcs</strong></td>
+                  <td>${m.previousQty} &rarr; <strong>${m.newQty} pcs</strong></td>
+                  <td>${m.reason || "—"} ${
+                  m.referenceCode ? `(${m.referenceCode})` : ""
+                }</td>
+                  <td>${m.actorName}</td>
+                </tr>`
+              )
+              .join("")
+          : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:16px;">No finished goods stock movements recorded yet.</td></tr>`;
+
+      container.innerHTML = `
+        ${subnavHtml}
+        <div class="kpi-strip">
+          <div class="kpi-box">
+            <span class="kpi-label">Finished Goods SKUs</span>
+            <strong class="kpi-val">${invItems.length}</strong>
+            <span class="kpi-meta">Ready-to-sell apparel items</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Total Stock On Hand</span>
+            <strong class="kpi-val">${totalStockQty} pcs</strong>
+            <span class="kpi-meta">Finished goods only</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Total Inventory Value</span>
+            <strong class="kpi-val kpi-green">${formatPeso(totalStockVal, true)}</strong>
+            <span class="kpi-meta">At current selling prices</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Low / Out-of-Stock Alerts</span>
+            <strong class="kpi-val ${lowOutCount > 0 ? "kpi-red" : ""}">${lowOutCount}</strong>
+            <span class="kpi-meta">${movements.length} recorded stock movement(s)</span>
+          </div>
+        </div>
+        <section class="module-card">
+          <div class="module-top">
+            <h2>Finished Goods Inventory Valuation Report</h2>
+            <span class="module-tag tag-green">${invItems.length} Product(s)</span>
+          </div>
+          <div class="table-scroll">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>Product / SKU</th>
+                  <th>Sub-Category</th>
+                  <th>Size &amp; Color</th>
+                  <th>Qty On Hand</th>
+                  <th>Threshold</th>
+                  <th>Unit Price</th>
+                  <th>Stock Value</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>${invRowsHtml}</tbody>
+            </table>
+          </div>
+        </section>
+        <section class="module-card">
+          <div class="module-top">
+            <h2>Stock Movement History Report</h2>
+            <span class="module-tag tag-blue">${movements.length} Record(s)</span>
+          </div>
+          <div class="table-scroll">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>Code &amp; Date</th>
+                  <th>Product</th>
+                  <th>Type</th>
+                  <th>Change</th>
+                  <th>Before &rarr; After</th>
+                  <th>Reason / Ref</th>
+                  <th>User</th>
+                </tr>
+              </thead>
+              <tbody>${movRowsHtml}</tbody>
+            </table>
+          </div>
+        </section>
+      `;
+      return;
+    }
 
     if (viewMode === "LOGBOOK") {
       const logbookRowsHtml =
@@ -654,6 +930,10 @@ export function initAnalyticsUtilitiesModule(ctx: ModuleContext): {
                 <strong>${formatPeso(revBreakdown.gcashTotal, true)}</strong>
               </div>
               <div style="display:flex;justify-content:space-between;">
+                <span>Maya Payments:</span>
+                <strong>${formatPeso(revBreakdown.mayaTotal, true)}</strong>
+              </div>
+              <div style="display:flex;justify-content:space-between;">
                 <span>Bank Transfers:</span>
                 <strong>${formatPeso(revBreakdown.bankTotal, true)}</strong>
               </div>
@@ -912,6 +1192,9 @@ export function initAnalyticsUtilitiesModule(ctx: ModuleContext): {
     } else if (target.id === "repDateFrom") {
       customFrom = (target as HTMLInputElement).value;
       render();
+    } else if (target.id === "repPayMethodSelect") {
+      paymentMethodFilter = (target as HTMLSelectElement).value || "ALL";
+      render();
     } else if (target.id === "repDateTo") {
       customTo = (target as HTMLInputElement).value;
       render();
@@ -1060,6 +1343,31 @@ export function initAnalyticsUtilitiesModule(ctx: ModuleContext): {
     }
 
     if (target.id === "anExportCsvBtn") {
+      if (viewMode === "INVENTORY") {
+        const csv = buildInventoryCsvContent(
+          ctx.state.inventory || [],
+          ctx.state.inventoryMovements || []
+        );
+        appendAuditLog(
+          ctx.state,
+          "Reports",
+          `Exported Finished Goods Inventory & Stock Movement CSV (${
+            (ctx.state.inventory || []).length
+          } items, ${(ctx.state.inventoryMovements || []).length} movements).`,
+          { actionType: "system" }
+        );
+        ctx.refreshAll();
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `jm-maker-inventory-report-${getTodayIsoDate()}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        ctx.showToast("Exported Finished Goods Inventory & Movement CSV.");
+        return;
+      }
+
       const { activeEntries, activePeriodLabel } = getFilteredEntries();
       const csv = buildSalesCsvContent(activeEntries);
       appendAuditLog(

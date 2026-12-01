@@ -169,6 +169,9 @@ export function initAvatarCustomizationModal(
     .getElementById("ownerProfileBtn")
     ?.addEventListener("click", openModal);
   document
+    .getElementById("sidebarAvatarLogoTrigger")
+    ?.addEventListener("click", openModal);
+  document
     .getElementById("closeProfileModalBtn")
     ?.addEventListener("click", closeModal);
   document

@@ -8,13 +8,14 @@ import { isSupabaseConfigured, supabase } from "../lib/supabaseClient";
 import { createEmptySystemState } from "../store/systemStore";
 import type {
   AuditLogRow,
+  CustomerRow,
   CustomOrderRow,
   InventoryItemRow,
+  InventoryMovementRow,
   NotificationRow,
   OrderFulfillmentChecklistRow,
   OrderSizeItemRow,
   OwnerProfileRow,
-  PaymentAccountRow,
   PaymentProofSubmissionRow,
   PaymentVerificationLinkRow,
   SalesLogbookRow,
@@ -36,11 +37,12 @@ import {
   isUuid,
   mapAuditLogRowToDomain,
   mapBreakdownToSizeInserts,
+  mapCustomerRowToDomain,
+  mapInventoryMovementRowToDomain,
   mapInventoryRowToDomain,
   mapNotificationRowToDomain,
   mapOrderRowToDomain,
   mapOwnerProfileToAvatarConfig,
-  mapPaymentAccountRowToDomain,
   mapPaymentLinkRowToDomain,
   mapPaymentProofRowToDomain,
   mapSalesLogbookRowToDomain,
@@ -65,13 +67,14 @@ export async function fetchFullSystemStateFromSupabase(
 
   const [
     profileRes,
+    customersRes,
     staffRes,
     ordersRes,
     sizesRes,
     checklistsRes,
     inventoryRes,
+    movementsRes,
     tasksRes,
-    accountsRes,
     linksRes,
     proofsRes,
     logbookRes,
@@ -83,6 +86,11 @@ export async function fetchFullSystemStateFromSupabase(
       .select("*")
       .eq("id", ownerId)
       .maybeSingle(),
+    supabase
+      .from("customers")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .order("created_at", { ascending: false }),
     supabase
       .from("staff_members")
       .select("*")
@@ -107,15 +115,16 @@ export async function fetchFullSystemStateFromSupabase(
       .eq("owner_id", ownerId)
       .order("created_at", { ascending: false }),
     supabase
+      .from("inventory_movements")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .order("created_at", { ascending: false })
+      .limit(200),
+    supabase
       .from("staff_tasks")
       .select("*")
       .eq("owner_id", ownerId)
       .order("created_at", { ascending: false }),
-    supabase
-      .from("payment_accounts")
-      .select("*")
-      .eq("owner_id", ownerId)
-      .order("created_at", { ascending: true }),
     supabase
       .from("payment_verification_links")
       .select("*")
@@ -144,7 +153,7 @@ export async function fetchFullSystemStateFromSupabase(
       .limit(300),
   ]);
 
-  const errors = [
+  const coreErrors = [
     profileRes.error,
     staffRes.error,
     ordersRes.error,
@@ -152,7 +161,6 @@ export async function fetchFullSystemStateFromSupabase(
     checklistsRes.error,
     inventoryRes.error,
     tasksRes.error,
-    accountsRes.error,
     linksRes.error,
     proofsRes.error,
     logbookRes.error,
@@ -160,24 +168,38 @@ export async function fetchFullSystemStateFromSupabase(
     auditsRes.error,
   ].filter(Boolean);
 
-  if (errors.length > 0) {
-    logError("SupabaseRepo", "Failed to hydrate state from Supabase.", errors);
+  if (coreErrors.length > 0) {
+    logError("SupabaseRepo", "Failed to hydrate state from Supabase.", coreErrors);
     return null;
   }
 
+  if (customersRes.error) {
+    logWarn("SupabaseRepo", "customers table not yet migrated; using empty list.", customersRes.error);
+  }
+  if (movementsRes.error) {
+    logWarn("SupabaseRepo", "inventory_movements table not yet migrated; using empty list.", movementsRes.error);
+  }
+
   const profile = (profileRes.data as OwnerProfileRow | null) || null;
+  const customerRows = (customersRes.data || []) as CustomerRow[];
   const staffRows = (staffRes.data || []) as StaffMemberRow[];
   const orderRows = (ordersRes.data || []) as CustomOrderRow[];
   const sizeRows = (sizesRes.data || []) as OrderSizeItemRow[];
   const checklistRows = (checklistsRes.data || []) as OrderFulfillmentChecklistRow[];
   const inventoryRows = (inventoryRes.data || []) as InventoryItemRow[];
+  const movementRows = (movementsRes.data || []) as InventoryMovementRow[];
   const taskRows = (tasksRes.data || []) as StaffTaskRow[];
-  const accountRows = (accountsRes.data || []) as PaymentAccountRow[];
   const linkRows = (linksRes.data || []) as PaymentVerificationLinkRow[];
   const proofRows = (proofsRes.data || []) as PaymentProofSubmissionRow[];
   const logbookRows = (logbookRes.data || []) as SalesLogbookRow[];
   const notifRows = (notifsRes.data || []) as NotificationRow[];
   const auditRows = (auditsRes.data || []) as AuditLogRow[];
+
+  const customerUuidToCode = new Map<string, string>();
+  const customers = customerRows.map((row) => {
+    customerUuidToCode.set(row.id, row.customer_code);
+    return mapCustomerRowToDomain(row);
+  });
 
   const staffUuidToCode = new Map<string, string>();
   const staffMembers = staffRows.map((row) => {
@@ -204,7 +226,8 @@ export async function fetchFullSystemStateFromSupabase(
       row,
       sizesByOrderId.get(row.id) || [],
       checklistByOrderId.get(row.id),
-      staffUuidToCode
+      staffUuidToCode,
+      customerUuidToCode
     );
   });
 
@@ -213,6 +236,10 @@ export async function fetchFullSystemStateFromSupabase(
     invUuidToSku.set(row.id, row.sku_code);
     return mapInventoryRowToDomain(row, orderUuidToCode);
   });
+
+  const inventoryMovements = movementRows.map((row) =>
+    mapInventoryMovementRowToDomain(row, invUuidToSku, orderUuidToCode)
+  );
 
   const taskUuidToCode = new Map<string, string>();
   const staffTasks = taskRows.map((row) => {
@@ -243,9 +270,8 @@ export async function fetchFullSystemStateFromSupabase(
   const paymentProofSubmissions = proofRows.map((row) =>
     mapPaymentProofRowToDomain(row, linkIdToToken)
   );
-  const paymentAccounts = accountRows.map(mapPaymentAccountRowToDomain);
   const salesLogbook = logbookRows.map((row) =>
-    mapSalesLogbookRowToDomain(row, invUuidToSku)
+    mapSalesLogbookRowToDomain(row, invUuidToSku, customerUuidToCode)
   );
   const notifications = notifRows.map((row) =>
     mapNotificationRowToDomain(row, orderUuidToCode)
@@ -257,12 +283,17 @@ export async function fetchFullSystemStateFromSupabase(
   const empty = createEmptySystemState();
   const state: SystemState = {
     ...empty,
+    customers,
     selectedOrderId: orders[0]?.id || "",
     orders,
     inventory,
+    inventoryMovements,
     staffMembers,
     staffTasks,
-    paymentAccounts,
+    storePaymentLink: profile?.store_payment_link || "",
+    storePaymentLinkLabel:
+      profile?.store_payment_link_label ||
+      "Official JM Maker Customer Payment Link",
     paymentVerificationLinks,
     paymentProofSubmissions,
     salesLogbook,
@@ -316,7 +347,37 @@ async function syncSystemStateToSupabase(
 ): Promise<void> {
   if (!supabase || !ownerId) return;
 
-  // 0. Upsert staff_members first so custom_orders, staff_tasks, and audit_logs can reference UUIDs
+  // 0a. Upsert customers directory first so custom_orders and sales_logbook can reference UUIDs
+  const customerCodeToUuid = new Map<string, string>();
+  if ((state.customers || []).length > 0) {
+    const custPayloads = state.customers.map((c) => ({
+      owner_id: ownerId,
+      customer_code: c.customerCode || c.id,
+      full_name: c.fullName,
+      contact_number: c.contactNumber || "",
+      email: c.email || "",
+      organization: c.organization || "",
+      notes: c.notes || "",
+    }));
+    const { data: upsertedCusts, error: custErr } = await supabase
+      .from("customers")
+      .upsert(custPayloads, { onConflict: "owner_id,customer_code" })
+      .select("id, customer_code");
+
+    if (custErr) {
+      logWarn("SupabaseSync", "Failed syncing customers.", custErr);
+    } else {
+      for (const row of upsertedCusts || []) {
+        customerCodeToUuid.set(row.customer_code, row.id);
+      }
+      state.customers.forEach((c) => {
+        const uid = customerCodeToUuid.get(c.customerCode || c.id);
+        if (uid) c.dbId = uid;
+      });
+    }
+  }
+
+  // 0b. Upsert staff_members first so custom_orders, staff_tasks, and audit_logs can reference UUIDs
   const staffCodeToUuid = new Map<string, string>();
   if (state.staffMembers.length > 0) {
     const staffPayloads = state.staffMembers.map((s) => ({
@@ -377,12 +438,17 @@ async function syncSystemStateToSupabase(
   if (state.orders.length > 0) {
     const orderPayloads = state.orders.map((o) => ({
       owner_id: ownerId,
+      customer_id: o.customerId
+        ? customerCodeToUuid.get(o.customerId) || null
+        : null,
       order_code: o.id,
       client_name: o.clientName,
       client_contact: o.clientContact || "",
       sublimation_type: o.sublimationType,
+      design_details: o.designDetails || "",
       colorway: o.colorway || "Standard Colorway",
       printing_option: o.printingOption || "Full Sublimation",
+      order_notes: o.orderNotes || "",
       unit_price: Math.max(1, Number(o.unitPrice) || 800),
       total_qty: Math.max(0, Number(o.totalQty) || 0),
       discount_amount: Math.max(0, Number(o.discountAmount) || 0),
@@ -492,6 +558,10 @@ async function syncSystemStateToSupabase(
         sku_code: item.id,
         item_name: item.itemName,
         category: item.category,
+        product_description: item.description || "",
+        product_subcategory: item.productSubcategory || "Stock Jersey",
+        size_info: item.sizeInfo || "Assorted",
+        color_info: item.colorInfo || "Standard",
         linked_order_id: linkedOrderUuid,
         qty: Math.max(0, Number(item.qty) || 0),
         unit_price: Math.max(0, Number(item.unitPrice) || 0),
@@ -594,21 +664,42 @@ async function syncSystemStateToSupabase(
     await supabase.from("staff_tasks").delete().in("id", taskIdsToDelete);
   }
 
-  // 3b. Sync payment_accounts (official store GCash / Bank / Maya receiving accounts)
-  if (state.paymentAccounts.length > 0) {
-    const accountPayloads = state.paymentAccounts.map((acc) => ({
+  // 3b. Sync append-only inventory_movements
+  const unsyncedMovements = (state.inventoryMovements || []).filter(
+    (m) => !isUuid(m.dbId)
+  );
+  if (unsyncedMovements.length > 0) {
+    const movPayloads = unsyncedMovements.map((m) => ({
       owner_id: ownerId,
-      method: acc.method,
-      provider_name: acc.providerName,
-      account_name: acc.accountName,
-      account_number: acc.accountNumber,
-      instructions: acc.instructions || "",
-      is_active: Boolean(acc.active),
+      inventory_item_id: m.inventoryItemId
+        ? skuToUuid.get(m.inventoryItemId) || null
+        : null,
+      related_order_id: m.relatedOrderId
+        ? orderCodeToUuid.get(m.relatedOrderId) || null
+        : null,
+      movement_code: m.movementCode || m.id,
+      item_name: m.itemName,
+      movement_type: m.movementType,
+      qty_change: m.qtyChange,
+      previous_qty: Math.max(0, m.previousQty),
+      new_qty: Math.max(0, m.newQty),
+      reference_code: m.referenceCode || "",
+      reason: m.reason || "",
+      actor_name: m.actorName || "JM Maker Owner/Manager",
     }));
-    const { error: accErr } = await supabase
-      .from("payment_accounts")
-      .upsert(accountPayloads, { onConflict: "owner_id,method,account_number" });
-    if (accErr) logWarn("SupabaseSync", "Failed syncing payment_accounts.", accErr);
+    const { data: syncedMovs, error: movErr } = await supabase
+      .from("inventory_movements")
+      .upsert(movPayloads, { onConflict: "owner_id,movement_code" })
+      .select("id, movement_code");
+    if (movErr) {
+      logWarn("SupabaseSync", "Failed syncing inventory_movements.", movErr);
+    } else if (syncedMovs) {
+      const codeMap = new Map(syncedMovs.map((r) => [r.movement_code, r.id]));
+      unsyncedMovements.forEach((m) => {
+        const uid = codeMap.get(m.movementCode || m.id);
+        if (uid) m.dbId = uid;
+      });
+    }
   }
 
   // 4. Sync payment_verification_links
@@ -719,6 +810,9 @@ async function syncSystemStateToSupabase(
       return {
         owner_id: ownerId,
         order_id: linkedOrderUuid,
+        customer_id: entry.customerId
+          ? customerCodeToUuid.get(entry.customerId) || null
+          : null,
         inventory_item_id: linkedInvUuid,
         payment_proof_id: linkedProofUuid,
         log_no: entry.logNo,
@@ -810,6 +904,9 @@ async function syncSystemStateToSupabase(
           actor_role: a.actorRole || "owner_manager",
           action_type: a.actionType || "system",
           module: a.module,
+          record_affected: a.recordAffected || "",
+          previous_value: a.previousValue || null,
+          updated_value: a.updatedValue || null,
           action: a.action,
         }))
       )
@@ -830,6 +927,8 @@ export async function updateOwnerProfileInSupabase(
     themePreference: "light" | "dark";
     avatarConfig: OwnerAvatarConfig;
     lastBackupAt: string;
+    storePaymentLink: string;
+    storePaymentLinkLabel: string;
   }>
 ): Promise<void> {
   if (!supabase || !ownerId) return;
@@ -840,6 +939,12 @@ export async function updateOwnerProfileInSupabase(
   }
   if (patch.lastBackupAt) {
     updatePayload.last_backup_at = patch.lastBackupAt;
+  }
+  if (typeof patch.storePaymentLink === "string") {
+    updatePayload.store_payment_link = patch.storePaymentLink || null;
+  }
+  if (typeof patch.storePaymentLinkLabel === "string") {
+    updatePayload.store_payment_link_label = patch.storePaymentLinkLabel;
   }
   if (patch.avatarConfig) {
     updatePayload.avatar_mode = patch.avatarConfig.mode;
@@ -919,6 +1024,8 @@ export async function resolveVerificationLinkFromSupabase(
     message?: string;
     link?: PaymentVerificationLink;
     latestSubmission?: PaymentProofSubmission | null;
+    storePaymentLink?: string | null;
+    storePaymentLinkLabel?: string | null;
   };
 
   return {
@@ -927,6 +1034,9 @@ export async function resolveVerificationLinkFromSupabase(
     message: res.message,
     link: res.link,
     latestSubmission: res.latestSubmission || undefined,
+    storePaymentLink: res.storePaymentLink || "",
+    storePaymentLinkLabel:
+      res.storePaymentLinkLabel || "Official JM Maker Customer Payment Link",
   };
 }
 

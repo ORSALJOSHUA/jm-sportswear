@@ -171,6 +171,29 @@ async function renderTokenPage(): Promise<void> {
 
   const stripEl = document.getElementById("transactionContextStrip");
   if (stripEl) {
+    const payLinkHtml = resolved.storePaymentLink
+      ? `<div style="flex-basis:100%;margin-top:8px;padding-top:8px;border-top:1px dashed #e5e7eb;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div style="min-width:0;">
+            <span style="font-size:0.74rem;color:#6b7280;display:block;">${
+              resolved.storePaymentLinkLabel || "Send Payment Here"
+            }:</span>
+            <a href="${
+              resolved.storePaymentLink
+            }" target="_blank" rel="noopener noreferrer" style="font-size:0.8rem;font-weight:700;color:#c62828;word-break:break-all;">${
+          resolved.storePaymentLink
+        }</a>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <a href="${
+              resolved.storePaymentLink
+            }" target="_blank" rel="noopener noreferrer" class="btn-outline btn-sm" style="text-decoration:none;">Open Payment Link &#8599;</a>
+            <button type="button" id="buyerCopyStorePayLinkBtn" data-store-pay-link="${
+              resolved.storePaymentLink
+            }" class="btn-outline btn-sm">Copy Link</button>
+          </div>
+        </div>`
+      : "";
+
     stripEl.innerHTML = `
       <div>
         <span>Transaction:</span><br />
@@ -180,7 +203,23 @@ async function renderTokenPage(): Promise<void> {
         <span>Amount Due:</span><br />
         <span class="tx-amount">${formatPeso(link.expectedAmount, true)}</span>
       </div>
+      ${payLinkHtml}
     `;
+
+    const copyStoreLinkBtn = document.getElementById("buyerCopyStorePayLinkBtn");
+    copyStoreLinkBtn?.addEventListener("click", async () => {
+      const url = copyStoreLinkBtn.getAttribute("data-store-pay-link") || "";
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        copyStoreLinkBtn.textContent = "Copied!";
+        setTimeout(() => {
+          copyStoreLinkBtn.textContent = "Copy Link";
+        }, 2000);
+      } catch {
+        copyStoreLinkBtn.textContent = "Copy manually";
+      }
+    });
   }
 
   // Show owner's rejection feedback when buyer needs to re-upload proof

@@ -1,6 +1,6 @@
 # JM Maker Sportswear — Supabase PostgreSQL Database Documentation
 
-This document describes the complete normalized **Supabase PostgreSQL** database schema (`13` normalized tables, `2` security-invoker reporting views, `6` transactional RPC functions, and `4` non-destructive SQL migrations), primary/foreign key relations, Row Level Security (RLS) policies, indexes, and frontend integration for the **Point of Sale and Inventory System with Staff Monitoring and Analytics for JM Maker Sportswear**.
+This document describes the complete normalized **Supabase PostgreSQL** database schema (`14` normalized tables, `2` security-invoker reporting views, `7` transactional RPC functions, and `5` chronological SQL migrations), primary/foreign key relations, Row Level Security (RLS) policies, indexes, and frontend integration for the **Point of Sale and Inventory System with Staff Monitoring and Analytics for JM Maker Sportswear**.
 
 ---
 
@@ -19,22 +19,26 @@ This document describes the complete normalized **Supabase PostgreSQL** database
 
 ---
 
-## 2. Entity-Relationship Diagram (Mermaid ERD — 13 Tables)
+## 2. Entity-Relationship Diagram (Mermaid ERD — 14 Tables)
 
 ```mermaid
 erDiagram
     AUTH_USERS ||--|| OWNER_PROFILES : "1:1 provisions owner profile"
     AUTH_USERS |o--o| STAFF_MEMBERS : "0..1:0..1 optional staff auth link"
+    OWNER_PROFILES ||--o{ CUSTOMERS : "1:N registers customers"
     OWNER_PROFILES ||--o{ STAFF_MEMBERS : "1:N manages staff & RBAC"
     OWNER_PROFILES ||--o{ CUSTOM_ORDERS : "1:N owns"
     OWNER_PROFILES ||--o{ INVENTORY_ITEMS : "1:N manages"
+    OWNER_PROFILES ||--o{ INVENTORY_MOVEMENTS : "1:N logs stock movements"
     OWNER_PROFILES ||--o{ STAFF_TASKS : "1:N assigns"
-    OWNER_PROFILES ||--o{ PAYMENT_ACCOUNTS : "1:N configures"
     OWNER_PROFILES ||--o{ PAYMENT_VERIFICATION_LINKS : "1:N generates"
     OWNER_PROFILES ||--o{ PAYMENT_PROOF_SUBMISSIONS : "1:N verifies"
     OWNER_PROFILES ||--o{ SALES_LOGBOOK : "1:N records"
     OWNER_PROFILES ||--o{ NOTIFICATIONS : "1:N receives"
     OWNER_PROFILES ||--o{ AUDIT_LOGS : "1:N trails"
+
+    CUSTOMERS |o--o{ CUSTOM_ORDERS : "0..1:N places orders"
+    CUSTOMERS |o--o{ SALES_LOGBOOK : "0..1:N payment history"
 
     STAFF_MEMBERS |o--o{ CUSTOM_ORDERS : "0..1:N assigned to order"
     STAFF_MEMBERS ||--o{ STAFF_TASKS : "1:N responsible for tasks"
@@ -43,6 +47,7 @@ erDiagram
     CUSTOM_ORDERS ||--|{ ORDER_SIZE_ITEMS : "1:N size breakdown"
     CUSTOM_ORDERS ||--|| ORDER_FULFILLMENT_CHECKLISTS : "1:1 4-step checks"
     CUSTOM_ORDERS |o--o| INVENTORY_ITEMS : "0..1:0..1 pickup staging"
+    CUSTOM_ORDERS |o--o{ INVENTORY_MOVEMENTS : "0..1:N completion/release logs"
     CUSTOM_ORDERS |o--o{ STAFF_TASKS : "0..1:N production/QC tasks"
     CUSTOM_ORDERS |o--o{ PAYMENT_VERIFICATION_LINKS : "0..1:N payment links"
     CUSTOM_ORDERS |o--o{ PAYMENT_PROOF_SUBMISSIONS : "0..1:N buyer proofs"
@@ -56,6 +61,7 @@ erDiagram
     PAYMENT_PROOF_SUBMISSIONS |o--o| SALES_LOGBOOK : "0..1:0..1 approved credit"
     PAYMENT_PROOF_SUBMISSIONS |o--o{ NOTIFICATIONS : "0..1:N proof alerts"
 
+    INVENTORY_ITEMS |o--o{ INVENTORY_MOVEMENTS : "0..1:N stock ledger"
     INVENTORY_ITEMS |o--o{ STAFF_TASKS : "0..1:N inventory check tasks"
     INVENTORY_ITEMS |o--o{ SALES_LOGBOOK : "0..1:N walk-in stock sales"
     INVENTORY_ITEMS |o--o{ NOTIFICATIONS : "0..1:N low/out stock alerts"
@@ -65,9 +71,22 @@ erDiagram
         text owner_name
         text email UK
         text role "CHECK = owner_manager"
+        text store_payment_link "Optional shareable payment URL"
+        text store_payment_link_label
         text theme_preference
         text avatar_mode
         timestamptz last_backup_at
+    }
+
+    CUSTOMERS {
+        uuid id PK
+        uuid owner_id FK
+        text customer_code "UNIQUE(owner_id, customer_code)"
+        text full_name
+        text contact_number
+        text email
+        text organization
+        text notes
     }
 
     STAFF_MEMBERS {
@@ -154,14 +173,20 @@ erDiagram
         timestamptz completed_at "CHECK required if Completed"
     }
 
-    PAYMENT_ACCOUNTS {
+    INVENTORY_MOVEMENTS {
         uuid id PK
         uuid owner_id FK
-        text method
-        text provider_name
-        text account_name
-        text account_number
-        boolean is_active
+        uuid inventory_item_id FK "Nullable"
+        uuid related_order_id FK "Nullable"
+        text movement_code "UNIQUE(owner_id, movement_code)"
+        text item_name
+        text movement_type
+        integer qty_change
+        integer previous_qty
+        integer new_qty
+        text reference_code
+        text reason
+        text actor_name
     }
 
     PAYMENT_VERIFICATION_LINKS {
@@ -235,23 +260,24 @@ erDiagram
 
 ---
 
-## 3. Table-by-Table Breakdown (All 13 Tables + 2 Views)
+## 3. Table-by-Table Breakdown (All 14 Tables + 2 Views)
 
 | # | Table / View Name | Purpose | Primary Key | Key Foreign Keys & Constraints |
 | --- | --- | --- | --- | --- |
-| 1 | `owner_profiles` | Store owner identity, theme, avatar configuration, and last backup timestamp | `id` (`uuid`, FK `auth.users.id`) | `UNIQUE(email)`, `CHECK(role = 'owner_manager')` |
-| 2 | `staff_members` | Shop personnel directory, schedules, availability, RBAC module permissions, and login tracking | `id` (`uuid`) | `owner_id -> owner_profiles`, `auth_user_id -> auth.users`, `UNIQUE(owner_id, staff_code)`, partial `UNIQUE(owner_id, lower(email))` |
-| 3 | `custom_orders` | Custom jersey order header, customer contact, package pricing, discounts, stage, and payments | `id` (`uuid`) | `owner_id -> owner_profiles`, `assigned_staff_id -> staff_members`, `UNIQUE(owner_id, order_code)`, `CHECK(discount_amount >= 0)`, `CHECK(amount_paid <= total_amount)` |
-| 4 | `order_size_items` | Normalized 6-size quantities (`XS`–`XXL`) and ₱50 `XXL` surcharge | `id` (`uuid`) | `order_id -> custom_orders (CASCADE)`, `owner_id -> owner_profiles`, `UNIQUE(order_id, size_code)` |
-| 5 | `order_fulfillment_checklists` | 4-step fulfillment gate flags (Review, Design, Production, Quantity, Quality) | `order_id` (`uuid`, PK+FK) | `order_id -> custom_orders (CASCADE)`, `owner_id -> owner_profiles` |
-| 6 | `inventory_items` | Finished-goods ready stock (`Stock Apparel`) and pickup staging (`Completed Custom`) | `id` (`uuid`) | `owner_id -> owner_profiles`, `linked_order_id -> custom_orders (CASCADE)`, `UNIQUE(owner_id, sku_code)`, partial `UNIQUE(linked_order_id)` for `Completed Custom` |
-| 7 | `staff_tasks` | Operational task assignments linked to staff, custom orders, or inventory items | `id` (`uuid`) | `owner_id -> owner_profiles`, `staff_member_id -> staff_members (CASCADE)`, `linked_order_id -> custom_orders`, `linked_inventory_item_id -> inventory_items`, `CHECK(status <> 'Completed' OR completed_at IS NOT NULL)` |
-| 8 | `payment_accounts` | Official store GCash, Bank Transfer, and Maya receiving accounts | `id` (`uuid`) | `owner_id -> owner_profiles`, `UNIQUE(owner_id, method, account_number)` |
-| 9 | `payment_verification_links` | Token-gated buyer payment upload links (`jm_...`) with expiry and status lifecycle | `id` (`uuid`) | `owner_id -> owner_profiles`, `order_id -> custom_orders (SET NULL)`, `UNIQUE(token)` |
-| 10 | `payment_proof_submissions` | Buyer receipt uploads, normalized reference numbers, and owner approval/rejection metadata | `id` (`uuid`) | `verification_link_id -> payment_verification_links (RESTRICT)`, `order_id -> custom_orders`, `verified_by_id -> owner_profiles`, partial `UNIQUE(owner_id, upper(reference_number))` for non-rejected proofs |
-| 11 | `sales_logbook` | Master financial transaction ledger for custom order payments and walk-in stock sales | `id` (`uuid`) | `owner_id -> owner_profiles`, `order_id -> custom_orders`, `inventory_item_id -> inventory_items`, `payment_proof_id -> payment_proof_submissions (UNIQUE)`, `UNIQUE(owner_id, log_no)` |
-| 12 | `notifications` | Real-time alerts for low/out stock, order ready-for-release, buyer proofs, staff tasks, and backups | `id` (`uuid`) | `owner_id -> owner_profiles`, `linked_order_id`, `linked_inventory_item_id`, `linked_payment_proof_id`, `CHECK(target_page IN (...9 pages including 'staff-monitoring'))` |
-| 13 | `audit_logs` | Strictly append-only, actor-attributed audit trail of logins, order updates, tasks, price/stock edits | `id` (`uuid`) | `owner_id -> owner_profiles`, `staff_member_id -> staff_members`, `related_order_id -> custom_orders`, `related_task_id -> staff_tasks`, `CHECK(action_type IN (10 types))`, NO `UPDATE`/`DELETE` grants |
+| 1 | `owner_profiles` | Store owner identity, optional customer payment link URL, theme, avatar configuration, and last backup timestamp | `id` (`uuid`, FK `auth.users.id`) | `UNIQUE(email)`, `CHECK(role = 'owner_manager')` |
+| 2 | `customers` | Customer directory storing names, contact info, organization/team, and order/payment links | `id` (`uuid`) | `owner_id -> owner_profiles`, `UNIQUE(owner_id, customer_code)` |
+| 3 | `staff_members` | Shop personnel directory, schedules, availability, RBAC module permissions, and login tracking | `id` (`uuid`) | `owner_id -> owner_profiles`, `auth_user_id -> auth.users`, `UNIQUE(owner_id, staff_code)`, partial `UNIQUE(owner_id, lower(email))` |
+| 4 | `custom_orders` | Custom jersey order header, customer link, design details, order notes, pricing, discounts, stage, and payments | `id` (`uuid`) | `owner_id -> owner_profiles`, `customer_id -> customers`, `assigned_staff_id -> staff_members`, `UNIQUE(owner_id, order_code)`, `CHECK(discount_amount >= 0)`, `CHECK(amount_paid <= total_amount)` |
+| 5 | `order_size_items` | Normalized 6-size quantities (`XS`–`XXL`) and ₱50 `XXL` surcharge | `id` (`uuid`) | `order_id -> custom_orders (CASCADE)`, `owner_id -> owner_profiles`, `UNIQUE(order_id, size_code)` |
+| 6 | `order_fulfillment_checklists` | 4-step fulfillment gate flags (Review, Design, Production, Quantity, Quality) | `order_id` (`uuid`, PK+FK) | `order_id -> custom_orders (CASCADE)`, `owner_id -> owner_profiles` |
+| 7 | `inventory_items` | Finished-goods ready stock (`Stock Apparel`) and pickup staging (`Completed Custom`) | `id` (`uuid`) | `owner_id -> owner_profiles`, `linked_order_id -> custom_orders (CASCADE)`, `UNIQUE(owner_id, sku_code)`, partial `UNIQUE(linked_order_id)` for `Completed Custom` |
+| 8 | `inventory_movements` | Append-only Finished Goods stock movement ledger (initial stock, restocks, adjustments, walk-in sales, releases) | `id` (`uuid`) | `owner_id -> owner_profiles`, `inventory_item_id -> inventory_items`, `related_order_id -> custom_orders`, `UNIQUE(owner_id, movement_code)` |
+| 9 | `staff_tasks` | Operational task assignments linked to staff, custom orders, or inventory items | `id` (`uuid`) | `owner_id -> owner_profiles`, `staff_member_id -> staff_members (CASCADE)`, `linked_order_id -> custom_orders`, `linked_inventory_item_id -> inventory_items`, `CHECK(status <> 'Completed' OR completed_at IS NOT NULL)` |
+| 10 | `payment_verification_links` | Token-gated buyer payment upload links (`jm_...`) with expiry and status lifecycle | `id` (`uuid`) | `owner_id -> owner_profiles`, `order_id -> custom_orders (SET NULL)`, `UNIQUE(token)` |
+| 11 | `payment_proof_submissions` | Buyer receipt uploads, normalized reference numbers, and owner approval/rejection metadata | `id` (`uuid`) | `verification_link_id -> payment_verification_links (RESTRICT)`, `order_id -> custom_orders`, `verified_by_id -> owner_profiles`, partial `UNIQUE(owner_id, upper(reference_number))` for non-rejected proofs |
+| 12 | `sales_logbook` | Master financial transaction ledger for downpayments, partial payments, balance settlements, full payments, and walk-in stock sales | `id` (`uuid`) | `owner_id -> owner_profiles`, `order_id -> custom_orders`, `customer_id -> customers`, `inventory_item_id -> inventory_items`, `payment_proof_id -> payment_proof_submissions (UNIQUE)`, `UNIQUE(owner_id, log_no)`, partial `UNIQUE(owner_id, upper(trim(reference_number)))` |
+| 13 | `notifications` | Real-time alerts for low/out stock, order ready-for-release, buyer proofs, staff tasks, and backups | `id` (`uuid`) | `owner_id -> owner_profiles`, `linked_order_id`, `linked_inventory_item_id`, `linked_payment_proof_id`, `CHECK(target_page IN (...10 pages including 'customers' & 'staff-monitoring'))` |
+| 14 | `audit_logs` | Strictly immutable, actor-attributed audit trail with `record_affected`, `previous_value`, and `updated_value` | `id` (`uuid`) | `owner_id -> owner_profiles`, `staff_member_id -> staff_members`, `related_order_id -> custom_orders`, `related_task_id -> staff_tasks`, `trg_audit_logs_immutable` blocking `UPDATE`/`DELETE` |
 | V1 | `v_monthly_sales_summary` | Dynamic monthly revenue, custom vs. stock revenue, and unit totals (`security_invoker = true`) | View | Reads `sales_logbook` with caller RLS enforcement |
 | V2 | `v_staff_performance_summary` | Dynamic per-staff task completion rates and logged activity counts (`security_invoker = true`) | View | Joins `staff_members`, `staff_tasks`, and `audit_logs` with caller RLS enforcement |
 
@@ -292,19 +318,21 @@ erDiagram
 | `submit_tokenized_payment_proof(...)` | `anon`, `authenticated` | Normalizes reference code, blocks duplicates & pending resubmissions, inserts proof, updates link status, and notifies owner. |
 | `approve_payment_proof(p_submission_id)` | `authenticated` | Locks submission & order, prevents double-approval, updates `amount_paid`, logs `sales_logbook`, marks link `Verified`, and writes `audit_logs`. |
 | `reject_payment_proof(p_submission_id, p_reason)` | `authenticated` | Requires meaningful reason (`>= 5` chars), marks proof `Rejected`, re-activates the buyer's link for resubmission, and writes `audit_logs`. |
-| `record_walk_in_stock_sale(...)` | `authenticated` | Locks `inventory_items`, prevents overselling, deducts quantity, recalculates stock status, fires Low/Out-of-Stock alert, and logs `sales_logbook`. |
-| `reset_owner_store_data()` | `authenticated` | Deletes all operational tables for `auth.uid()` in strict FK-safe order (`notifications -> audit_logs -> sales_logbook -> payment_proof_submissions -> payment_verification_links -> payment_accounts -> staff_tasks -> inventory_items -> custom_orders -> staff_members`). |
+| `record_order_payment(...)` | `authenticated` | Locks order, validates amount & GCash reference uniqueness, records downpayment/partial/settlement/full payment in `sales_logbook`, updates `amount_paid`, and writes structured `audit_logs`. |
+| `record_walk_in_stock_sale(...)` | `authenticated` | Locks `inventory_items`, prevents overselling, deducts quantity, logs `inventory_movements`, recalculates stock status, fires Low/Out-of-Stock alert, and logs `sales_logbook`. |
+| `reset_owner_store_data()` | `authenticated` | Deletes all operational tables for `auth.uid()` in strict FK-safe order (`notifications -> audit_logs -> inventory_movements -> sales_logbook -> payment_proof_submissions -> payment_verification_links -> staff_tasks -> inventory_items -> custom_orders -> customers -> staff_members`). |
 
 ---
 
 ## 6. SQL Migrations & Supabase Deployment Steps
 
 1. Create a Supabase project at https://supabase.com.
-2. Apply all **four** SQL migrations in strict chronological order (via Supabase CLI `supabase db push` or **Supabase Dashboard → SQL Editor**):
+2. Apply all **five** SQL migrations in strict chronological order (via Supabase CLI `supabase db push` or **Supabase Dashboard → SQL Editor**):
    - [`supabase/migrations/202611260001_initial_schema.sql`](../supabase/migrations/202611260001_initial_schema.sql)
    - [`supabase/migrations/202611260002_indexes_and_rls.sql`](../supabase/migrations/202611260002_indexes_and_rls.sql)
    - [`supabase/migrations/202611260003_functions_and_rpcs.sql`](../supabase/migrations/202611260003_functions_and_rpcs.sql)
    - [`supabase/migrations/202611280004_staff_monitoring_and_pos_enhancements.sql`](../supabase/migrations/202611280004_staff_monitoring_and_pos_enhancements.sql)
+   - [`supabase/migrations/202612010005_thesis_scope_completion.sql`](../supabase/migrations/202612010005_thesis_scope_completion.sql) *(adds `customers`, `inventory_movements`, `store_payment_link`, `record_order_payment()`, `trg_audit_logs_immutable`, and removes legacy `payment_accounts`)*
 3. Copy `.env.example` to `.env.local` and paste your **Project URL** and **anon public key** from **Supabase Dashboard → Project Settings → API**.
 4. In **Supabase Dashboard → Database → Replication**, enable Realtime on `payment_proof_submissions` and `notifications` so buyer submissions stream live onto the Owner dashboard.
 5. Run `npm install` and `npm run dev` — the application automatically transitions from local fallback mode to full Supabase PostgreSQL + Supabase Auth + Realtime mode.

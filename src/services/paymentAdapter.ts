@@ -7,7 +7,6 @@
 import { getDataStorageMode, isSupabaseConfigured } from "../lib/supabaseClient";
 import type { OwnerSession } from "../types/auth.types";
 import type {
-  PaymentAccountInstruction,
   PaymentProofStatus,
   PaymentProofSubmission,
   PaymentVerificationLink,
@@ -25,8 +24,7 @@ import {
 } from "./paymentLinkService";
 import type { ServiceResult } from "./paymentProofService";
 import {
-  getActivePaymentAccounts,
-  savePaymentAccountInstruction,
+  saveStorePaymentLinkSetting,
   submitTokenizedPaymentProof,
   verifyPaymentProofSubmission,
 } from "./paymentProofService";
@@ -66,12 +64,12 @@ export interface IPaymentDataAdapter {
     decision: Extract<PaymentProofStatus, "Approved" | "Rejected">,
     rejectionReason?: string
   ): ServiceResult<PaymentProofSubmission>;
-  getPaymentAccounts(state?: SystemState): PaymentAccountInstruction[];
-  savePaymentAccount(
+  saveStorePaymentLink(
     state: SystemState,
     ownerSession: OwnerSession | null,
-    account: PaymentAccountInstruction
-  ): ServiceResult<PaymentAccountInstruction>;
+    url: string,
+    label?: string
+  ): ServiceResult<{ url: string; label: string }>;
 }
 
 /** Dual-mode adapter: routes to Supabase RPCs when configured, else localStorage. */
@@ -130,11 +128,7 @@ export const paymentAdapter: IPaymentDataAdapter = {
     );
   },
 
-  getPaymentAccounts(state?: SystemState) {
-    return getActivePaymentAccounts(state);
-  },
-
-  savePaymentAccount(state, ownerSession, account) {
-    return savePaymentAccountInstruction(state, ownerSession, account);
+  saveStorePaymentLink(state, ownerSession, url, label) {
+    return saveStorePaymentLinkSetting(state, ownerSession, url, label);
   },
 };

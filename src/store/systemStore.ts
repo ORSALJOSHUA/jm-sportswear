@@ -11,19 +11,29 @@ import {
 } from "../config/constants";
 import type {
   AuditActionType,
+  CustomerRecord,
   CustomOrder,
   FulfillmentChecklist,
   InventoryItem,
+  InventoryMovementEntry,
+  InventoryMovementType,
+  LogbookPaymentType,
+  OrderPaymentStatus,
   OwnerNotification,
+  PaymentMethod,
   SalesLogbookEntry,
   StaffMember,
   StaffTask,
   StockCondition,
   SystemState,
 } from "../types/system.types";
-import { computeStockStatus } from "../utils/calculations";
+import {
+  computeOrderPaymentStatus,
+  computeStockStatus,
+} from "../utils/calculations";
 import {
   formatLogbookDateNow,
+  formatPeso,
   formatTimeNow,
   getTodayIsoDate,
   inferIsoDateFromDisplay,
@@ -55,17 +65,20 @@ export function getOrderChecklist(order: CustomOrder): FulfillmentChecklist {
  */
 export function createEmptySystemState(): SystemState {
   return {
+    customers: [],
     selectedOrderId: "",
     baseMonthlyRevenue: 0,
     lastBackupTime: "Not yet backed up",
     historicalMonthlySales: [],
-    paymentAccounts: [],
+    storePaymentLink: "",
+    storePaymentLinkLabel: "Official JM Maker Customer Payment Link",
     paymentVerificationLinks: [],
     paymentProofSubmissions: [],
     staffMembers: [],
     staffTasks: [],
     orders: [],
     inventory: [],
+    inventoryMovements: [],
     salesLogbook: [],
     notifications: [],
     auditLogs: [],
@@ -172,17 +185,47 @@ export function loadSystemState(): SystemState {
         }))
       : [];
 
+    const customers: CustomerRecord[] = Array.isArray(parsed.customers)
+      ? parsed.customers.map((c) => ({
+          ...c,
+          customerCode: c.customerCode || c.id,
+          contactNumber: c.contactNumber || "",
+          email: c.email || "",
+          organization: c.organization || "",
+          notes: c.notes || "",
+        }))
+      : [];
+
+    const inventoryMovements: InventoryMovementEntry[] = Array.isArray(
+      parsed.inventoryMovements
+    )
+      ? parsed.inventoryMovements.map((m) => ({
+          ...m,
+          movementCode: m.movementCode || m.id,
+          actorName: m.actorName || "JM Maker Owner/Manager",
+          isoDate: m.isoDate || getTodayIsoDate(),
+        }))
+      : [];
+
     return {
       ...empty,
+      customers,
       selectedOrderId,
       orders,
       inventory,
+      inventoryMovements,
       salesLogbook,
       staffMembers,
       staffTasks,
-      paymentAccounts: Array.isArray(parsed.paymentAccounts)
-        ? parsed.paymentAccounts
-        : [],
+      storePaymentLink:
+        typeof parsed.storePaymentLink === "string"
+          ? parsed.storePaymentLink
+          : "",
+      storePaymentLinkLabel:
+        typeof parsed.storePaymentLinkLabel === "string" &&
+        parsed.storePaymentLinkLabel.trim()
+          ? parsed.storePaymentLinkLabel
+          : "Official JM Maker Customer Payment Link",
       paymentVerificationLinks: Array.isArray(parsed.paymentVerificationLinks)
         ? parsed.paymentVerificationLinks
         : [],
@@ -301,6 +344,9 @@ export function appendAuditLog(
     staffMemberId?: string;
     relatedOrderId?: string;
     relatedTaskId?: string;
+    recordAffected?: string;
+    previousValue?: string;
+    updatedValue?: string;
   }
 ): void {
   const activeActor = readActiveActorFromSession();
@@ -309,6 +355,9 @@ export function appendAuditLog(
     timestamp: formatTimeNow(),
     module: moduleName,
     action,
+    recordAffected: meta?.recordAffected || "",
+    previousValue: meta?.previousValue,
+    updatedValue: meta?.updatedValue,
     actorName: meta?.actorName || activeActor.actorName,
     actorRole: meta?.actorRole || activeActor.actorRole,
     staffMemberId: meta?.staffMemberId || activeActor.staffMemberId,
@@ -339,11 +388,28 @@ export function appendLogbookEntry(
   return fullEntry;
 }
 
-/** Adds an unread alert to the Owner/Manager Notifications feed. */
+/**
+ * Adds an unread alert to the Owner/Manager Notifications feed with smart
+ * deduplication so repeated stock or status checks do not spam duplicate alerts.
+ */
 export function pushNotification(
   state: SystemState,
   notif: Omit<OwnerNotification, "id" | "timestamp" | "read">
 ): void {
+  const existingUnread = state.notifications.find(
+    (n) =>
+      !n.read &&
+      n.category === notif.category &&
+      n.title === notif.title &&
+      (n.linkedOrderId || "") === (notif.linkedOrderId || "")
+  );
+  if (existingUnread) {
+    existingUnread.message = notif.message;
+    existingUnread.severity = notif.severity;
+    existingUnread.timestamp = formatTimeNow();
+    return;
+  }
+
   state.notifications.unshift({
     id: `NOTIF-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     timestamp: formatTimeNow(),
@@ -352,9 +418,286 @@ export function pushNotification(
   });
 }
 
+/** Generates the next sequential customer code (e.g., CUST-001). */
+export function generateNextCustomerCode(existing: CustomerRecord[]): string {
+  const used = new Set(
+    existing
+      .map((c) => Number.parseInt(c.customerCode.replace(/\D/g, ""), 10))
+      .filter((n) => !Number.isNaN(n))
+  );
+  let next = used.size > 0 ? Math.max(...used) + 1 : 1;
+  while (used.has(next)) next += 1;
+  return `CUST-${String(next).padStart(3, "0")}`;
+}
+
+/**
+ * Finds an existing customer by ID or case-insensitive name, or registers a
+ * new customer record automatically so orders and payments remain linked.
+ */
+export function findOrCreateCustomer(
+  state: SystemState,
+  input: {
+    customerId?: string;
+    fullName: string;
+    contactNumber?: string;
+    email?: string;
+    organization?: string;
+  }
+): CustomerRecord | null {
+  const cleanName = input.fullName.trim();
+  if (cleanName.length < 2) return null;
+  if (!Array.isArray(state.customers)) state.customers = [];
+
+  if (input.customerId) {
+    const byId = state.customers.find((c) => c.id === input.customerId);
+    if (byId) {
+      if (input.contactNumber?.trim() && !byId.contactNumber) {
+        byId.contactNumber = input.contactNumber.trim();
+      }
+      return byId;
+    }
+  }
+
+  const byName = state.customers.find(
+    (c) => c.fullName.trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (byName) {
+    if (input.contactNumber?.trim() && !byName.contactNumber) {
+      byName.contactNumber = input.contactNumber.trim();
+    }
+    return byName;
+  }
+
+  const customerCode = generateNextCustomerCode(state.customers);
+  const created: CustomerRecord = {
+    id: customerCode,
+    customerCode,
+    fullName: cleanName,
+    contactNumber: (input.contactNumber || "").trim(),
+    email: (input.email || "").trim(),
+    organization: (input.organization || "").trim(),
+    notes: "",
+    createdAt: formatTimeNow(),
+  };
+  state.customers.unshift(created);
+  return created;
+}
+
+/** Appends a stock movement entry to Finished Goods Inventory Movement History. */
+export function recordInventoryMovement(
+  state: SystemState,
+  input: {
+    inventoryItemId?: string;
+    relatedOrderId?: string;
+    itemName: string;
+    movementType: InventoryMovementType;
+    qtyChange: number;
+    previousQty: number;
+    newQty: number;
+    referenceCode?: string;
+    reason?: string;
+  }
+): InventoryMovementEntry {
+  if (!Array.isArray(state.inventoryMovements)) {
+    state.inventoryMovements = [];
+  }
+  const activeActor = readActiveActorFromSession();
+  const year = new Date().getFullYear();
+  const nextSeq = state.inventoryMovements.length + 1;
+  const movementCode = `MOV-${year}-${String(nextSeq).padStart(4, "0")}`;
+  const entry: InventoryMovementEntry = {
+    id: movementCode,
+    movementCode,
+    inventoryItemId: input.inventoryItemId,
+    relatedOrderId: input.relatedOrderId,
+    itemName: input.itemName,
+    movementType: input.movementType,
+    qtyChange: input.qtyChange,
+    previousQty: Math.max(0, input.previousQty),
+    newQty: Math.max(0, input.newQty),
+    referenceCode: input.referenceCode || "",
+    reason: input.reason || "",
+    actorName: activeActor.actorName,
+    timestamp: formatLogbookDateNow(),
+    isoDate: getTodayIsoDate(),
+  };
+  state.inventoryMovements.unshift(entry);
+  return entry;
+}
+
+/** Normalizes a payment reference number for duplicate checks. */
+export function normalizePaymentRef(raw?: string): string {
+  return (raw || "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/[^A-Za-z0-9-_]/g, "")
+    .toUpperCase();
+}
+
+/** Returns true if a non-empty payment reference number already exists in the ledger. */
+export function hasDuplicatePaymentReference(
+  state: SystemState,
+  referenceNumber?: string
+): boolean {
+  const norm = normalizePaymentRef(referenceNumber);
+  if (!norm) return false;
+  return (state.salesLogbook || []).some(
+    (entry) => normalizePaymentRef(entry.referenceNumber) === norm
+  );
+}
+
+/**
+ * Records a manual order payment (downpayment, partial installment, balance
+ * settlement, or full payment) with strict balance, GCash reference, and
+ * duplicate reference validation.
+ */
+export function recordManualOrderPayment(
+  state: SystemState,
+  input: {
+    orderId: string;
+    amount: number;
+    paymentMethod: PaymentMethod;
+    referenceNumber?: string;
+    paymentDate?: string;
+    remarks?: string;
+  }
+): {
+  success: boolean;
+  error?: string;
+  entry?: SalesLogbookEntry;
+  paymentStatus?: OrderPaymentStatus;
+} {
+  const order = state.orders.find((o) => o.id === input.orderId);
+  if (!order) {
+    return { success: false, error: "Custom order not found." };
+  }
+  if (order.stage === "Cancelled") {
+    return {
+      success: false,
+      error: "Cannot record a payment for a cancelled order.",
+    };
+  }
+
+  const prevPaid = Math.max(0, Number(order.amountPaid) || 0);
+  const remaining = Math.max(0, order.totalAmount - prevPaid);
+  if (remaining <= 0) {
+    return { success: false, error: "This order is already Fully Paid." };
+  }
+
+  const amount = Math.round((Number(input.amount) || 0) * 100) / 100;
+  if (amount <= 0) {
+    return {
+      success: false,
+      error: "Payment amount must be greater than \u20B10.",
+    };
+  }
+  if (amount > remaining) {
+    return {
+      success: false,
+      error: `Payment amount (${formatPeso(
+        amount,
+        true
+      )}) exceeds the remaining balance (${formatPeso(remaining, true)}).`,
+    };
+  }
+
+  const normRef = normalizePaymentRef(input.referenceNumber);
+  if (input.paymentMethod === "GCash" && normRef.length < 4) {
+    return {
+      success: false,
+      error:
+        "GCash reference number is required (at least 4 characters) when recording GCash payments.",
+    };
+  }
+  if (normRef && normRef.length < 4) {
+    return {
+      success: false,
+      error: "Payment reference number must be at least 4 characters.",
+    };
+  }
+  if (normRef && hasDuplicatePaymentReference(state, normRef)) {
+    return {
+      success: false,
+      error: `Duplicate payment reference number "${normRef}" has already been recorded.`,
+    };
+  }
+
+  const newPaid = Math.min(order.totalAmount, prevPaid + amount);
+  const newBalance = Math.max(0, order.totalAmount - newPaid);
+  const paymentType: LogbookPaymentType =
+    newBalance === 0 && prevPaid === 0
+      ? "Full Payment"
+      : newBalance === 0
+      ? "Balance Settlement"
+      : prevPaid === 0
+      ? "Downpayment"
+      : "Partial Payment";
+
+  const paymentStatus = computeOrderPaymentStatus(order.totalAmount, newPaid);
+  order.amountPaid = newPaid;
+
+  const entry = appendLogbookEntry(state, {
+    orderId: `#${order.id}`,
+    customerId: order.customerId,
+    clientName: order.clientName,
+    particulars: `${order.sublimationType} (${paymentType})`,
+    qty: Math.max(1, order.totalQty),
+    unitPrice: order.unitPrice,
+    paymentType,
+    paymentMethod: input.paymentMethod,
+    referenceNumber: normRef || undefined,
+    amountPaid: amount,
+    balanceRemaining: newBalance,
+    isoDate: input.paymentDate || getTodayIsoDate(),
+    remarks:
+      (input.remarks || "").trim() ||
+      `${paymentType} via ${input.paymentMethod}${
+        normRef ? ` (Ref: ${normRef})` : ""
+      }`,
+  });
+
+  appendAuditLog(
+    state,
+    "POS & Billing",
+    `Recorded ${paymentType} of ${formatPeso(amount, true)} via ${
+      input.paymentMethod
+    }${normRef ? ` (Ref: ${normRef})` : ""} for Order #${order.id} (${
+      order.clientName
+    }).`,
+    {
+      actionType: "payment",
+      relatedOrderId: order.id,
+      recordAffected: `Order #${order.id}`,
+      previousValue: `Paid: ${formatPeso(prevPaid, true)} | Bal: ${formatPeso(
+        remaining,
+        true
+      )}`,
+      updatedValue: `Paid: ${formatPeso(newPaid, true)} | Bal: ${formatPeso(
+        newBalance,
+        true
+      )} (${paymentStatus})`,
+    }
+  );
+
+  pushNotification(state, {
+    title: `${paymentType} Recorded — Order #${order.id}`,
+    message: `${order.clientName} paid ${formatPeso(amount, true)} via ${
+      input.paymentMethod
+    }. Status: ${paymentStatus}${
+      newBalance > 0 ? ` (Bal: ${formatPeso(newBalance, true)})` : ""
+    }.`,
+    category: "Orders & Payments",
+    severity: newBalance === 0 ? "success" : "info",
+    targetPage: "pos-specs",
+    linkedOrderId: order.id,
+  });
+
+  return { success: true, entry, paymentStatus };
+}
+
 /**
  * Keeps Finished Goods "Completed Custom Orders Ready for Pickup" in sync
- * with a custom order's fulfillment stage.
+ * with a custom order's fulfillment stage and records stock movements.
  */
 export function syncCustomOrderInventory(
   state: SystemState,
@@ -371,6 +714,9 @@ export function syncCustomOrderInventory(
       id: invId,
       itemName: `${order.clientName} Custom Set`,
       category: "Completed Custom",
+      productSubcategory: order.sublimationType,
+      description: order.designDetails || order.printingOption,
+      colorInfo: order.colorway,
       linkedOrderId: order.id,
       qty: order.totalQty,
       unitPrice: order.unitPrice,
@@ -380,8 +726,33 @@ export function syncCustomOrderInventory(
       state.inventory[existingIdx] = itemData;
     } else {
       state.inventory.push(itemData);
+      recordInventoryMovement(state, {
+        inventoryItemId: invId,
+        relatedOrderId: order.id,
+        itemName: itemData.itemName,
+        movementType: "Custom Completed",
+        qtyChange: order.totalQty,
+        previousQty: 0,
+        newQty: order.totalQty,
+        referenceCode: `#${order.id}`,
+        reason: `Completed custom batch staged for ${order.stage}`,
+      });
     }
   } else if (existingIdx >= 0) {
+    const prev = state.inventory[existingIdx];
     state.inventory.splice(existingIdx, 1);
+    if (order.stage === "Released") {
+      recordInventoryMovement(state, {
+        inventoryItemId: invId,
+        relatedOrderId: order.id,
+        itemName: prev.itemName,
+        movementType: "Order Released",
+        qtyChange: -prev.qty,
+        previousQty: prev.qty,
+        newQty: 0,
+        referenceCode: `#${order.id}`,
+        reason: `Released completed custom order to ${order.clientName}`,
+      });
+    }
   }
 }

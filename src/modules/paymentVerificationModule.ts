@@ -9,6 +9,7 @@ import { getOwnerSession, isOwnerAuthorized } from "../services/authService";
 import { paymentAdapter } from "../services/paymentAdapter";
 import { generateNextFourDigitOrderId } from "../services/paymentLinkService";
 import { isPaymentLinkExpired } from "../services/paymentValidation";
+import { updateOwnerProfileInSupabase } from "../services/supabaseRepository";
 import type {
   PaymentProofStatus,
   PaymentProofSubmission,
@@ -394,6 +395,11 @@ export function initPaymentVerificationModule(ctx: ModuleContext): {
             }
           </td></tr>`;
 
+    const storePayLink = (ctx.state.storePaymentLink || "").trim();
+    const storePayLabel =
+      ctx.state.storePaymentLinkLabel ||
+      "Official JM Maker Customer Payment Link";
+
     container.innerHTML = `
       <div class="kpi-strip">
         <div class="kpi-box">
@@ -417,6 +423,54 @@ export function initPaymentVerificationModule(ctx: ModuleContext): {
           <span class="kpi-meta">Returned with feedback</span>
         </div>
       </div>
+
+      <section class="module-card">
+        <div class="module-top">
+          <div>
+            <h2>Customer Payment Link (Configurable Shareable Link)</h2>
+            <p class="module-subtitle">
+              Configure a simple clickable and copyable payment link that customers can use to send payments. Payments are recorded manually using the customer's reference number.
+            </p>
+          </div>
+          <span class="module-tag ${
+            storePayLink ? "tag-green" : "tag-blue"
+          }">${storePayLink ? "Link Active" : "Not Set Yet"}</span>
+        </div>
+
+        <form id="storePaymentLinkForm" novalidate>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="storePaymentLinkInput">Customer Payment Link URL (https://...)</label>
+              <input
+                type="url"
+                id="storePaymentLinkInput"
+                placeholder="e.g., https://pay.jmmakersportswear.ph or your payment page link"
+                value="${storePayLink}"
+              />
+            </div>
+            <div class="field">
+              <label for="storePaymentLinkLabelInput">Link Display Label</label>
+              <input
+                type="text"
+                id="storePaymentLinkLabelInput"
+                placeholder="Official JM Maker Customer Payment Link"
+                value="${storePayLabel}"
+              />
+            </div>
+          </div>
+          <div class="module-footer-actions" style="justify-content:space-between;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              ${
+                storePayLink
+                  ? `<button type="button" id="pvCopyStorePayLinkBtn" class="btn btn-light btn-sm">Copy Payment Link</button>
+                     <a href="${storePayLink}" target="_blank" rel="noopener noreferrer" class="btn btn-light btn-sm" style="text-decoration:none;">Open Link &#8599;</a>`
+                  : `<small style="color:var(--text-muted);">Once saved, this link appears in Custom Orders &amp; POS, invoices, and buyer proof pages.</small>`
+              }
+            </div>
+            <button type="submit" class="btn btn-red btn-sm">Save Payment Link</button>
+          </div>
+        </form>
+      </section>
 
       <div class="control-grid">
         <section class="module-card">
@@ -632,6 +686,40 @@ export function initPaymentVerificationModule(ctx: ModuleContext): {
 
   container?.addEventListener("submit", (e) => {
     const form = e.target as HTMLFormElement;
+    if (form.id === "storePaymentLinkForm") {
+      e.preventDefault();
+      const urlInput = document.getElementById(
+        "storePaymentLinkInput"
+      ) as HTMLInputElement | null;
+      const labelInput = document.getElementById(
+        "storePaymentLinkLabelInput"
+      ) as HTMLInputElement | null;
+      const session = getOwnerSession();
+      const res = paymentAdapter.saveStorePaymentLink(
+        ctx.state,
+        session,
+        urlInput?.value || "",
+        labelInput?.value || ""
+      );
+      if (!res.success || !res.data) {
+        ctx.showToast(res.error || "Could not save customer payment link.");
+        return;
+      }
+      if (session?.userId) {
+        void updateOwnerProfileInSupabase(session.userId, {
+          storePaymentLink: res.data.url,
+          storePaymentLinkLabel: res.data.label,
+        });
+      }
+      ctx.refreshAll();
+      ctx.showToast(
+        res.data.url
+          ? "Saved customer payment link! It is now copyable and clickable across POS and buyer pages."
+          : "Cleared customer payment link."
+      );
+      return;
+    }
+
     if (form.id !== "generatePaymentLinkForm") return;
     e.preventDefault();
 
@@ -684,6 +772,15 @@ export function initPaymentVerificationModule(ctx: ModuleContext): {
 
   container?.addEventListener("click", async (e) => {
     const target = e.target as HTMLElement;
+
+    if (target.id === "pvCopyStorePayLinkBtn") {
+      const url = (ctx.state.storePaymentLink || "").trim();
+      if (url) {
+        await copyToClipboard(url);
+        ctx.showToast("Customer payment link copied to clipboard!");
+      }
+      return;
+    }
 
     const openPosBtn = target.closest(
       "[data-open-pos-order]"

@@ -13,7 +13,6 @@ import {
 } from "../store/systemStore";
 import type { OwnerSession } from "../types/auth.types";
 import type {
-  PaymentAccountInstruction,
   PaymentProofStatus,
   PaymentProofSubmission,
   SystemState,
@@ -32,50 +31,51 @@ export interface ServiceResult<T = undefined> {
   error?: string;
 }
 
-export function getActivePaymentAccounts(
-  state?: SystemState
-): PaymentAccountInstruction[] {
-  const current = state || loadSystemState();
-  return (current.paymentAccounts || []).filter((acc) => acc.active);
-}
-
-export function savePaymentAccountInstruction(
+/**
+ * Owner/Manager-only: updates the simple configurable customer payment link URL.
+ * Does NOT manage payment accounts, banking credentials, or live payment APIs.
+ */
+export function saveStorePaymentLinkSetting(
   state: SystemState,
   ownerSession: OwnerSession | null,
-  account: PaymentAccountInstruction
-): ServiceResult<PaymentAccountInstruction> {
+  rawUrl: string,
+  rawLabel?: string
+): ServiceResult<{ url: string; label: string }> {
   const authCheck = assertAdminVerificationAccess(ownerSession);
   if (!authCheck.valid) {
     return { success: false, error: authCheck.error };
   }
-  if (!account.accountName.trim() || !account.accountNumber.trim()) {
+
+  const trimmedUrl = rawUrl.trim();
+  if (trimmedUrl && !/^https?:\/\/\S+$/i.test(trimmedUrl)) {
     return {
       success: false,
-      error: "Account name and account number are required.",
+      error:
+        "Please enter a valid payment link starting with https:// or http:// (or leave blank to clear).",
     };
   }
 
-  if (!Array.isArray(state.paymentAccounts)) {
-    state.paymentAccounts = [];
-  }
-
-  const idx = state.paymentAccounts.findIndex((a) => a.id === account.id);
-  if (idx >= 0) {
-    state.paymentAccounts[idx] = { ...account };
-  } else {
-    state.paymentAccounts.push({
-      ...account,
-      id: account.id || `ACC-${Date.now().toString(36).toUpperCase()}`,
-    });
-  }
+  const prevUrl = state.storePaymentLink || "(none)";
+  const cleanLabel =
+    (rawLabel || "").trim() || "Official JM Maker Customer Payment Link";
+  state.storePaymentLink = trimmedUrl;
+  state.storePaymentLinkLabel = cleanLabel;
 
   appendAuditLog(
     state,
-    "Payment Accounts",
-    `Updated ${account.method} payment instruction (${account.accountName} — ${account.accountNumber}).`
+    "Payment Links",
+    trimmedUrl
+      ? `Updated configurable customer payment link (${cleanLabel}).`
+      : "Cleared configurable customer payment link.",
+    {
+      actionType: "payment",
+      recordAffected: "Store Payment Link",
+      previousValue: prevUrl,
+      updatedValue: trimmedUrl || "(cleared)",
+    }
   );
   saveSystemState(state);
-  return { success: true, data: account };
+  return { success: true, data: { url: trimmedUrl, label: cleanLabel } };
 }
 
 /**
@@ -244,8 +244,11 @@ export function verifyPaymentProofSubmission(
     let qty = 1;
     let unitPrice = submission.amount;
     let particulars = `Verified Buyer Payment — Order #${submission.orderId}`;
-    let paymentType: "Downpayment" | "Balance Settlement" | "Full Payment" =
-      "Full Payment";
+    let paymentType:
+      | "Downpayment"
+      | "Partial Payment"
+      | "Balance Settlement"
+      | "Full Payment" = "Full Payment";
 
     if (linkedOrder) {
       const previousPaid = Number(linkedOrder.amountPaid) || 0;
@@ -265,7 +268,9 @@ export function verifyPaymentProofSubmission(
           ? previousPaid === 0
             ? "Full Payment"
             : "Balance Settlement"
-          : "Downpayment";
+          : previousPaid === 0
+          ? "Downpayment"
+          : "Partial Payment";
     }
 
     const alreadyLogged = state.salesLogbook.some((entry) =>

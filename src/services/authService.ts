@@ -25,13 +25,46 @@ const DEFAULT_OWNER_CREDENTIALS = {
   ownerName: "JM Maker Owner/Manager",
 };
 
-// Shop founding date security PIN: July 12, 2022 (07122022)
+// Shop founding date security PIN
 const OWNER_SECURITY_PIN = "07122022";
 
 const REMEMBER_EMAIL_KEY = "jm_owner_remembered_email";
 const SESSION_STORAGE_KEY = "jm_owner_session";
+const SITE_PIN_UNLOCK_KEY = "jm_site_pin_unlocked";
 const OWNER_ACCOUNTS_KEY = "jm_owner_registered_accounts";
 const DEFAULT_PASSWORD_OVERRIDE_KEY = "jm_owner_default_pw_override";
+
+/** Verifies the 8-digit Owner Security PIN required to unlock website access. */
+export function verifySiteSecurityPin(pin: string): boolean {
+  return pin.trim() === OWNER_SECURITY_PIN;
+}
+
+/** Returns true if the current browser session has passed the Security PIN gate. */
+export function isSitePinUnlocked(): boolean {
+  try {
+    return sessionStorage.getItem(SITE_PIN_UNLOCK_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** Marks the current browser session as PIN-verified. */
+export function markSitePinUnlocked(): void {
+  try {
+    sessionStorage.setItem(SITE_PIN_UNLOCK_KEY, "true");
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/** Clears PIN unlock state (e.g., on Sign Out) so the next user must re-enter the PIN. */
+export function clearSitePinUnlock(): void {
+  try {
+    sessionStorage.removeItem(SITE_PIN_UNLOCK_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function getRegisteredOwnerAccounts(): OwnerAccount[] {
   try {
@@ -126,7 +159,7 @@ export function validateOwnerRegistration(
   if (!data.ownerPin.trim()) {
     errors.ownerPin = "Owner Security PIN is required.";
   } else if (data.ownerPin.trim() !== OWNER_SECURITY_PIN) {
-    errors.ownerPin = "Invalid Owner Security PIN (use 07122022).";
+    errors.ownerPin = "Invalid Owner Security PIN. Please try again.";
   }
 
   return {
@@ -187,7 +220,7 @@ export function resetOwnerPassword(data: PasswordResetValues): {
   if (!data.ownerPin.trim()) {
     errorFields.ownerPin = "Owner Security PIN is required.";
   } else if (data.ownerPin.trim() !== OWNER_SECURITY_PIN) {
-    errorFields.ownerPin = "Invalid Owner Security PIN (use 07122022).";
+    errorFields.ownerPin = "Invalid Owner Security PIN. Please try again.";
   }
 
   if (!data.newPassword) {
@@ -398,6 +431,8 @@ export function canAccessPage(
   if (!perms) return false;
 
   switch (page) {
+    case "customers":
+      return Boolean(perms.canManagePOS || perms.canManageOrders);
     case "pos-specs":
       return Boolean(perms.canManagePOS);
     case "workflow":
@@ -539,7 +574,7 @@ export async function resetOwnerPasswordAsync(
     errorFields.email = "Please enter a valid registered email address.";
   }
   if (data.ownerPin.trim() !== OWNER_SECURITY_PIN) {
-    errorFields.ownerPin = "Invalid Owner Security PIN (use 07122022).";
+    errorFields.ownerPin = "Invalid Owner Security PIN. Please try again.";
   }
   if (Object.keys(errorFields).length > 0) {
     return { success: false, errorFields };
@@ -602,4 +637,5 @@ export async function signOutOwnerAsync(): Promise<void> {
     await supabase.auth.signOut();
   }
   clearOwnerSession();
+  clearSitePinUnlock();
 }

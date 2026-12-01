@@ -6,6 +6,7 @@
 
 export type PageId =
   | "overview"
+  | "customers"
   | "pos-specs"
   | "workflow"
   | "inventory"
@@ -14,6 +15,47 @@ export type PageId =
   | "analytics"
   | "staff-monitoring"
   | "notifications";
+
+export type OrderPaymentStatus = "Unpaid" | "Partially Paid" | "Fully Paid";
+
+export interface CustomerRecord {
+  id: string;
+  /** Authoritative PostgreSQL UUID when synced with Supabase */
+  dbId?: string;
+  customerCode: string;
+  fullName: string;
+  contactNumber: string;
+  email?: string;
+  organization?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export type InventoryMovementType =
+  | "Initial Stock"
+  | "Restock"
+  | "Manual Adjustment"
+  | "Walk-In Sale"
+  | "Custom Completed"
+  | "Order Released";
+
+export interface InventoryMovementEntry {
+  id: string;
+  dbId?: string;
+  movementCode: string;
+  inventoryItemId?: string;
+  relatedOrderId?: string;
+  itemName: string;
+  movementType: InventoryMovementType;
+  qtyChange: number;
+  previousQty: number;
+  newQty: number;
+  referenceCode?: string;
+  reason?: string;
+  actorName: string;
+  timestamp: string;
+  isoDate: string;
+}
 
 export type WorkflowStage =
   | "Order Received"
@@ -44,12 +86,18 @@ export interface CustomOrder {
   id: string;
   /** Authoritative PostgreSQL UUID when synced with Supabase */
   dbId?: string;
+  /** Optional reference to CustomerRecord.id (customerCode) */
+  customerId?: string;
   clientName: string;
   /** Customer phone / Messenger contact (Interview Q4) */
   clientContact?: string;
   sublimationType: string;
+  /** Structured design details / layout specifications */
+  designDetails?: string;
   colorway: string;
   printingOption: string;
+  /** Customer notes / requested order changes */
+  orderNotes?: string;
   unitPrice: number;
   sizes: SizeBreakdown;
   totalQty: number;
@@ -81,6 +129,14 @@ export interface InventoryItem {
   dbId?: string;
   itemName: string;
   category: "Stock Apparel" | "Completed Custom";
+  /** Finished-goods sub-category (e.g., Basketball Jersey, Team Polo, Shorts) */
+  productSubcategory?: string;
+  /** Product details/description (finished goods only) */
+  description?: string;
+  /** Available size information (e.g., S–XL, L, Free Size) */
+  sizeInfo?: string;
+  /** Product color / colorway information */
+  colorInfo?: string;
   linkedOrderId?: string;
   qty: number;
   unitPrice: number;
@@ -91,6 +147,7 @@ export interface InventoryItem {
 
 export type LogbookPaymentType =
   | "Downpayment"
+  | "Partial Payment"
   | "Balance Settlement"
   | "Full Payment"
   | "Walk-In Stock Sale";
@@ -120,16 +177,6 @@ export interface PaymentVerificationLink {
   expiresAt: string; // ISO timestamp
   status: PaymentLinkStatus;
   submissionId?: string;
-}
-
-export interface PaymentAccountInstruction {
-  id: string;
-  method: "GCash" | "Bank Transfer" | "Maya";
-  providerName: string;
-  accountName: string;
-  accountNumber: string;
-  instructions: string;
-  active: boolean;
 }
 
 export interface PaymentProofSubmission {
@@ -164,6 +211,7 @@ export interface SalesLogbookEntry {
   isoDate: string; // YYYY-MM-DD for accurate filtering
   orNumber: string;
   orderId: string;
+  customerId?: string;
   clientName: string;
   particulars: string;
   productId?: string;
@@ -213,6 +261,12 @@ export interface AuditLogEntry {
   timestamp: string;
   action: string;
   module: string;
+  /** Record affected (e.g., "Order #1001", "Product: Blank Jersey") */
+  recordAffected?: string;
+  /** Value prior to the modification */
+  previousValue?: string;
+  /** Value after the modification */
+  updatedValue?: string;
   /** Operational actor who performed this change (Objective 4 & Interview Q18) */
   actorName?: string;
   actorRole?: string;
@@ -331,15 +385,20 @@ export interface SalesRevenueBreakdown {
   stockSalesUnits: number;
   cashTotal: number;
   gcashTotal: number;
+  mayaTotal: number;
   bankTotal: number;
 }
 
 export interface SystemState {
+  customers: CustomerRecord[];
   orders: CustomOrder[];
   selectedOrderId: string;
   inventory: InventoryItem[];
+  inventoryMovements: InventoryMovementEntry[];
   salesLogbook: SalesLogbookEntry[];
-  paymentAccounts: PaymentAccountInstruction[];
+  /** Simple owner-configurable customer payment link URL (NO payment account module) */
+  storePaymentLink: string;
+  storePaymentLinkLabel: string;
   paymentVerificationLinks: PaymentVerificationLink[];
   paymentProofSubmissions: PaymentProofSubmission[];
   staffMembers: StaffMember[];

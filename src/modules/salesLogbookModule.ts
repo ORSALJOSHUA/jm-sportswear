@@ -7,7 +7,11 @@
 import {
   appendAuditLog,
   appendLogbookEntry,
+  findOrCreateCustomer,
+  hasDuplicatePaymentReference,
+  normalizePaymentRef,
   pushNotification,
+  recordInventoryMovement,
 } from "../store/systemStore";
 import type { LogbookPaymentType, PaymentMethod } from "../types/system.types";
 import { computeStockStatus } from "../utils/calculations";
@@ -240,8 +244,9 @@ export function initSalesLogbookModule(ctx: ModuleContext): {
               <label for="lbMethodSelect">Payment Method</label>
               <select id="lbMethodSelect">
                 <option value="Cash">Cash</option>
-                <option value="GCash">GCash</option>
+                <option value="GCash">GCash (Ref # Required)</option>
                 <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Maya">Maya</option>
               </select>
             </div>
             <div class="field">
@@ -300,7 +305,10 @@ export function initSalesLogbookModule(ctx: ModuleContext): {
               }>Full Order Payments</option>
               <option value="Downpayment" ${
                 filterType === "Downpayment" ? "selected" : ""
-              }>Order Deposits</option>
+              }>Order Downpayments</option>
+              <option value="Partial Payment" ${
+                filterType === "Partial Payment" ? "selected" : ""
+              }>Partial Payments</option>
               <option value="Balance Settlement" ${
                 filterType === "Balance Settlement" ? "selected" : ""
               }>Balance Settlements</option>
@@ -533,17 +541,34 @@ export function initSalesLogbookModule(ctx: ModuleContext): {
       return;
     }
 
+    const normRef = normalizePaymentRef(refNo);
+    if (method === "GCash" && normRef.length < 4) {
+      ctx.showToast(
+        "Please enter the customer's GCash reference number (at least 4 characters)."
+      );
+      return;
+    }
+    if (normRef && hasDuplicatePaymentReference(ctx.state, normRef)) {
+      ctx.showToast(
+        `Duplicate payment reference number "${normRef}" has already been recorded.`
+      );
+      return;
+    }
+
+    const linkedCust = findOrCreateCustomer(ctx.state, { fullName: buyer });
     const unitPrice = stockItem.unitPrice || 350;
     const amountPaid = qty * unitPrice;
+    const prevQty = stockItem.qty;
 
     stockItem.qty -= qty;
     stockItem.status = computeStockStatus(
       stockItem.qty,
-      stockItem.lowStockThreshold || 10
+      stockItem.lowStockThreshold ?? 10
     );
 
     const entry = appendLogbookEntry(ctx.state, {
       orderId: "WALK-IN",
+      customerId: linkedCust?.id,
       clientName: buyer,
       particulars: stockItem.itemName,
       productId: stockItem.id,
@@ -551,22 +576,42 @@ export function initSalesLogbookModule(ctx: ModuleContext): {
       unitPrice,
       paymentType: "Walk-In Stock Sale" as LogbookPaymentType,
       paymentMethod: method,
-      referenceNumber: refNo || undefined,
+      referenceNumber: normRef || undefined,
       paymentProofImage: walkInProofImg,
       amountPaid,
       balanceRemaining: 0,
       remarks: `${qty} pcs × ${formatPeso(unitPrice)} (${stockItem.status})`,
     });
 
+    recordInventoryMovement(ctx.state, {
+      inventoryItemId: stockItem.id,
+      itemName: stockItem.itemName,
+      movementType: "Walk-In Sale",
+      qtyChange: -qty,
+      previousQty: prevQty,
+      newQty: stockItem.qty,
+      referenceCode: entry.logNo,
+      reason: `Walk-in stock sale to ${buyer} via ${method}`,
+    });
+
     walkInProofImg = undefined;
     walkInProofName = undefined;
 
+    const threshold = stockItem.lowStockThreshold ?? 10;
     if (stockItem.qty === 0) {
       pushNotification(ctx.state, {
         title: `Out of Stock — ${stockItem.itemName}`,
         message: `${stockItem.itemName} has 0 pcs remaining after transaction ${entry.logNo}.`,
         category: "Inventory",
         severity: "urgent",
+        targetPage: "inventory",
+      });
+    } else if (stockItem.qty <= threshold) {
+      pushNotification(ctx.state, {
+        title: `Low Stock Alert — ${stockItem.itemName}`,
+        message: `${stockItem.itemName} has ${stockItem.qty} pcs remaining after transaction ${entry.logNo}.`,
+        category: "Inventory",
+        severity: "warning",
         targetPage: "inventory",
       });
     } else {
@@ -586,7 +631,13 @@ export function initSalesLogbookModule(ctx: ModuleContext): {
       "Sales",
       `Recorded consolidated sale ${entry.logNo} (${buyer}) — ${qty} pcs ${
         stockItem.itemName
-      } @ ${formatPeso(unitPrice)} = ${formatPeso(amountPaid, true)}.`
+      } @ ${formatPeso(unitPrice)} = ${formatPeso(amountPaid, true)}.`,
+      {
+        actionType: "payment",
+        recordAffected: stockItem.itemName,
+        previousValue: `${prevQty} pcs`,
+        updatedValue: `${stockItem.qty} pcs (${stockItem.status})`,
+      }
     );
 
     ctx.refreshAll();

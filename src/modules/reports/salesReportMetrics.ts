@@ -4,8 +4,15 @@
 // calculations are easy to inspect, study, and unit-test independently.
 // ============================================================================
 
-import type { SalesLogbookEntry } from "../../types/system.types";
-import { computeSalesRevenueBreakdown } from "../../utils/calculations";
+import type {
+  InventoryItem,
+  InventoryMovementEntry,
+  SalesLogbookEntry,
+} from "../../types/system.types";
+import {
+  computeSalesRevenueBreakdown,
+  computeStockStatus,
+} from "../../utils/calculations";
 import { formatPeso } from "../../utils/formatters";
 
 export interface ProductSalesAgg {
@@ -153,6 +160,95 @@ export function buildSalesCsvContent(entries: SalesLogbookEntry[]): string {
       .join(",")
   );
   return [header, ...rows].join("\n");
+}
+
+export function buildInventoryCsvContent(
+  items: InventoryItem[],
+  movements: InventoryMovementEntry[]
+): string {
+  const esc = (val: string | number | undefined): string => {
+    const str = String(val ?? "");
+    return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+  };
+  const header = [
+    "SKU / Code",
+    "Product Name",
+    "Category",
+    "Sub-Category",
+    "Size Info",
+    "Color Info",
+    "Quantity (pcs)",
+    "Low Stock Threshold",
+    "Unit Price (PHP)",
+    "Stock Value (PHP)",
+    "Status",
+    "Details",
+  ].join(",");
+
+  const stockRows = items.map((item) => {
+    const status =
+      item.category === "Completed Custom"
+        ? "Pending Release"
+        : computeStockStatus(item.qty, item.lowStockThreshold ?? 10);
+    return [
+      item.id,
+      item.itemName,
+      item.category,
+      item.productSubcategory || "Stock Jersey",
+      item.sizeInfo || "Assorted",
+      item.colorInfo || "Standard",
+      item.qty,
+      item.lowStockThreshold ?? 10,
+      item.unitPrice,
+      item.qty * (item.unitPrice || 0),
+      status,
+      item.description || "",
+    ]
+      .map(esc)
+      .join(",");
+  });
+
+  const movHeader = [
+    "",
+    "STOCK MOVEMENT HISTORY",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+  ].join(",");
+  const movCols = [
+    "Movement Code",
+    "Date",
+    "Product",
+    "Type",
+    "Qty Change",
+    "Previous Qty",
+    "New Qty",
+    "Reference",
+    "Reason",
+    "Recorded By",
+  ].join(",");
+  const movRows = movements.map((m) =>
+    [
+      m.movementCode,
+      m.timestamp,
+      m.itemName,
+      m.movementType,
+      m.qtyChange,
+      m.previousQty,
+      m.newQty,
+      m.referenceCode || "",
+      m.reason || "",
+      m.actorName,
+    ]
+      .map(esc)
+      .join(",")
+  );
+
+  return [header, ...stockRows, movHeader, movCols, ...movRows].join("\n");
 }
 
 export function buildPrintableSalesReportHtml(

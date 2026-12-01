@@ -13,8 +13,50 @@
     <link rel="stylesheet" href="./src/styles/login.css" />
   </head>
   <body>
+    <!-- SECURITY PIN ACCESS GATE (Required before using the website) -->
+    <div id="sitePinGate" class="pin-gate-backdrop" role="dialog" aria-modal="true" aria-labelledby="pinGateTitle">
+      <div class="pin-gate-card" id="pinGateCard">
+        <div class="logo-box" style="margin-bottom:1.1rem;">
+          <img src="./images/logo.png" alt="JM Maker Sportswear Logo" style="width:92px;height:92px;border-radius:50%;object-fit:cover;border:3px solid var(--brand-red);margin:0 auto 0.65rem;display:block;background:#fff;" />
+          <h2 id="pinGateTitle">Security PIN Required</h2>
+          <p class="verse">Authorized Access Gate</p>
+          <p class="motto" style="margin-top:0.45rem;">Enter the 8-digit Owner Security PIN to unlock JM Maker Sportswear.</p>
+        </div>
+        <div id="pinGateStatus" class="status-banner status-error" role="alert" hidden></div>
+        <form id="sitePinGateForm" novalidate style="display:flex;flex-direction:column;gap:0.9rem;">
+          <div class="input-group">
+            <label for="sitePinInput">Owner Security PIN</label>
+            <div class="password-wrapper">
+              <input
+                type="password"
+                id="sitePinInput"
+                inputmode="numeric"
+                maxlength="8"
+                placeholder="Enter 8-digit security PIN"
+                autocomplete="off"
+                required
+              />
+              <button
+                type="button"
+                id="toggleSitePinBtn"
+                class="toggle-password-btn"
+                aria-label="Show PIN"
+              >
+                Show
+              </button>
+            </div>
+            <span class="error-msg" id="sitePinError"></span>
+          </div>
+          <button type="submit" id="unlockSiteBtn" class="login-btn">
+            <span class="btn-text">Unlock System</span>
+          </button>
+        </form>
+        <p class="owner-notice" style="text-align:center;margin-top:1rem;">JM Maker Sportswear &bull; Protected POS Portal</p>
+      </div>
+    </div>
+
     <!-- VIEW 1: OWNER AUTHENTICATION (SIGN IN & OWNER ACCOUNT CREATION) -->
-    <div id="authView" class="login-container">
+    <div id="authView" class="login-container" hidden>
       <div class="login-card">
         <div class="logo-box">
           <img id="brandLogo" src="./images/logo.png" alt="JM Maker Sportswear Logo" />
@@ -162,7 +204,9 @@
             <input
               type="password"
               id="regOwnerPin"
-              placeholder="Enter 8-digit founding PIN (07122022)"
+              maxlength="8"
+              inputmode="numeric"
+              placeholder="Enter 8-digit Owner Security PIN"
               autocomplete="off"
             />
             <span class="error-msg" id="regOwnerPinError"></span>
@@ -207,7 +251,14 @@
 
           <div class="input-group">
             <label for="recoveryPin">Owner Security PIN</label>
-            <input type="password" id="recoveryPin" placeholder="Enter 8-digit founding PIN (07122022)" />
+            <input
+              type="password"
+              id="recoveryPin"
+              maxlength="8"
+              inputmode="numeric"
+              placeholder="Enter 8-digit Owner Security PIN"
+              autocomplete="off"
+            />
             <span class="error-msg" id="recoveryPinError"></span>
           </div>
 

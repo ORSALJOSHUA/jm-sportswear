@@ -12,6 +12,7 @@ import {
   syncCustomOrderInventory,
 } from "../../store/systemStore";
 import type { WorkflowStage } from "../../types/system.types";
+import { computeOrderPaymentStatus } from "../../utils/calculations";
 import { handleImagePreviewClick, restoreInputFocus } from "../../utils/dom";
 import {
   formatLogbookDateNow,
@@ -147,13 +148,23 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
                 </td>
                 <td>
                   <strong>${formatPeso(o.totalAmount)}</strong><br/>
-                  ${
-                    bal === 0
-                      ? `<span class="status-pill status-available">Paid in Full</span>`
-                      : `<span class="status-pill status-out">Bal: ${formatPeso(
-                          bal
-                        )}</span>`
-                  }
+                  ${(() => {
+                    const st = computeOrderPaymentStatus(
+                      o.totalAmount,
+                      o.amountPaid
+                    );
+                    if (st === "Fully Paid") {
+                      return `<span class="status-pill status-available">Fully Paid</span>`;
+                    }
+                    if (st === "Partially Paid") {
+                      return `<span class="status-pill status-pending">Partially Paid • Bal: ${formatPeso(
+                        bal
+                      )}</span>`;
+                    }
+                    return `<span class="status-pill status-out">Unpaid • Bal: ${formatPeso(
+                      bal
+                    )}</span>`;
+                  })()}
                 </td>
                 <td>
                   <span class="status-pill ${statusBadgeCls}">${formatStageEcommerce(
@@ -213,19 +224,19 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
           } btn-sm" data-wf-filter="ALL">All (${orders.length})</button>
           <button type="button" class="btn ${
             statusFilter === "Order Received" ? "btn-red" : "btn-light"
-          } btn-sm" data-wf-filter="Order Received">Step 1: Review (${step1Count})</button>
+          } btn-sm" data-wf-filter="Order Received">1. Order Received (${step1Count})</button>
           <button type="button" class="btn ${
             statusFilter === "Production" ? "btn-red" : "btn-light"
-          } btn-sm" data-wf-filter="Production">Step 2: Prepare (${step2Count})</button>
+          } btn-sm" data-wf-filter="Production">2. Production (${step2Count})</button>
           <button type="button" class="btn ${
             statusFilter === "Quality Inspection" ? "btn-red" : "btn-light"
-          } btn-sm" data-wf-filter="Quality Inspection">Step 3: Check (${step3Count})</button>
+          } btn-sm" data-wf-filter="Quality Inspection">3. Quality Inspection (${step3Count})</button>
           <button type="button" class="btn ${
             statusFilter === "Ready for Release" ? "btn-red" : "btn-light"
-          } btn-sm" data-wf-filter="Ready for Release">Step 4: Complete (${step4Count})</button>
+          } btn-sm" data-wf-filter="Ready for Release">4. Ready for Release (${step4Count})</button>
           <button type="button" class="btn ${
             statusFilter === "Released" ? "btn-red" : "btn-light"
-          } btn-sm" data-wf-filter="Released">Fulfilled (${fulfilledCount})</button>
+          } btn-sm" data-wf-filter="Released">Released (${fulfilledCount})</button>
           <button type="button" class="btn ${
             statusFilter === "Cancelled" ? "btn-red" : "btn-light"
           } btn-sm" data-wf-filter="Cancelled">Cancelled (${cancelledCount})</button>
@@ -337,6 +348,7 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
         ctx.showToast(inlineErrorMsg);
         return;
       }
+      const prevStage = order.stage;
       const checklist = getOrderChecklist(order);
       checklist.orderReviewed = true;
       order.stage = "Production";
@@ -345,12 +357,18 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
       appendAuditLog(
         ctx.state,
         "Fulfillment",
-        `Step 1 completed: Reviewed Order #${order.id} (${order.clientName}) and moved to Step 2 – Prepare Order.`,
-        { actionType: "order_update", relatedOrderId: order.id }
+        `Step 1 completed: Reviewed Order #${order.id} (${order.clientName}) and moved to Production.`,
+        {
+          actionType: "order_update",
+          relatedOrderId: order.id,
+          recordAffected: `Order #${order.id}`,
+          previousValue: prevStage,
+          updatedValue: "Production",
+        }
       );
       ctx.refreshAll();
       ctx.showToast(
-        `Step 1 complete! Order #${order.id} moved to Step 2 – Prepare Order.`
+        `Step 1 complete! Order #${order.id} moved to Step 2 – Production.`
       );
       return;
     }
@@ -373,18 +391,25 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
         ctx.showToast("Complete all Step 2 preparation tasks first.");
         return;
       }
+      const prevStage = order.stage;
       order.stage = "Quality Inspection";
       inlineErrorMsg = "";
       syncCustomOrderInventory(ctx.state, order);
       appendAuditLog(
         ctx.state,
         "Fulfillment",
-        `Step 2 completed: Prepared all ${order.totalQty} pcs for Order #${order.id} and moved to Step 3 – Check Order.`,
-        { actionType: "order_update", relatedOrderId: order.id }
+        `Step 2 completed: Produced all ${order.totalQty} pcs for Order #${order.id} and moved to Quality Inspection.`,
+        {
+          actionType: "order_update",
+          relatedOrderId: order.id,
+          recordAffected: `Order #${order.id}`,
+          previousValue: prevStage,
+          updatedValue: "Quality Inspection",
+        }
       );
       ctx.refreshAll();
       ctx.showToast(
-        `Step 2 complete! Order #${order.id} moved to Step 3 – Check Order.`
+        `Step 2 complete! Order #${order.id} moved to Step 3 – Quality Inspection.`
       );
       return;
     }
@@ -407,6 +432,7 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
         ctx.showToast("Complete both Step 3 verification checks first.");
         return;
       }
+      const prevStage = order.stage;
       order.specsVerified = true;
       order.stage = "Ready for Release";
       inlineErrorMsg = "";
@@ -422,17 +448,23 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
       appendAuditLog(
         ctx.state,
         "Fulfillment",
-        `Step 3 completed: Verified quantities & quality for Order #${order.id}. Ready for Step 4 – Complete Fulfillment.`,
-        { actionType: "order_update", relatedOrderId: order.id }
+        `Step 3 completed: Verified quantities & quality for Order #${order.id}. Moved to Ready for Release.`,
+        {
+          actionType: "order_update",
+          relatedOrderId: order.id,
+          recordAffected: `Order #${order.id}`,
+          previousValue: prevStage,
+          updatedValue: "Ready for Release",
+        }
       );
       ctx.refreshAll();
       ctx.showToast(
-        `Step 3 complete! Order #${order.id} is ready for Step 4 – Complete Fulfillment.`
+        `Step 3 complete! Order #${order.id} is now Ready for Release.`
       );
       return;
     }
 
-    // Step 4 -> Fulfilled
+    // Step 4 -> Released
     if (target.id === "wfConfirmReleaseBtn") {
       const order = getSelectedOrder(ctx.state);
       if (!order) return;
@@ -454,21 +486,22 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
         return;
       }
       if (balance > 0) {
-        inlineErrorMsg = `Cannot complete fulfillment yet: Order #${
+        inlineErrorMsg = `Cannot complete release yet: Order #${
           order.id
         } still has an unpaid balance of ${formatPeso(
           balance,
           true
-        )}. Please verify buyer payment in Payment Proofs first.`;
+        )}. Please record or verify full payment first.`;
         render();
         ctx.showToast(
           `Unpaid balance of ${formatPeso(
             balance
-          )} must be verified before marking as fulfilled.`
+          )} must be settled before releasing.`
         );
         return;
       }
 
+      const prevStage = order.stage;
       checklist.orderReviewed = true;
       order.specsVerified = true;
       order.stage = "Released";
@@ -477,7 +510,7 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
       syncCustomOrderInventory(ctx.state, order);
 
       pushNotification(ctx.state, {
-        title: `Order Fulfilled — Order #${order.id}`,
+        title: `Order Released — Order #${order.id}`,
         message: `${order.clientName} (${order.totalQty} pcs) completed all fulfillment steps and was released.`,
         category: "Fulfillment",
         severity: "success",
@@ -488,12 +521,18 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
       appendAuditLog(
         ctx.state,
         "Fulfillment",
-        `Step 4 completed: Marked Order #${order.id} (${order.clientName}, ${order.totalQty} pcs) as Fulfilled.`,
-        { actionType: "order_update", relatedOrderId: order.id }
+        `Step 4 completed: Marked Order #${order.id} (${order.clientName}, ${order.totalQty} pcs) as Released.`,
+        {
+          actionType: "order_update",
+          relatedOrderId: order.id,
+          recordAffected: `Order #${order.id}`,
+          previousValue: prevStage,
+          updatedValue: "Released",
+        }
       );
       ctx.refreshAll();
       ctx.showToast(
-        `Success! Order #${order.id} (${order.clientName}) has been marked as Fulfilled.`
+        `Success! Order #${order.id} (${order.clientName}) has been marked as Released.`
       );
       return;
     }
@@ -507,9 +546,22 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
       ) as WorkflowStage;
       const order = getSelectedOrder(ctx.state);
       if (!order || !targetStage) return;
+      const prevStage = order.stage;
       order.stage = targetStage;
       inlineErrorMsg = "";
       syncCustomOrderInventory(ctx.state, order);
+      appendAuditLog(
+        ctx.state,
+        "Fulfillment",
+        `Returned Order #${order.id} from ${prevStage} back to ${targetStage}.`,
+        {
+          actionType: "order_update",
+          relatedOrderId: order.id,
+          recordAffected: `Order #${order.id}`,
+          previousValue: prevStage,
+          updatedValue: targetStage,
+        }
+      );
       ctx.refreshAll();
       ctx.showToast(
         `Returned Order #${order.id} to ${formatStageEcommerce(targetStage)}.`
@@ -525,6 +577,7 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
       const orderId = cancelBtn.getAttribute("data-cancel-order");
       const ord = ctx.state.orders.find((o) => o.id === orderId);
       if (!ord) return;
+      const prevStage = ord.stage;
       ord.stage = "Cancelled";
       inlineErrorMsg = "";
       syncCustomOrderInventory(ctx.state, ord);
@@ -532,7 +585,13 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
         ctx.state,
         "Fulfillment",
         `Cancelled Order #${ord.id} (${ord.clientName}).`,
-        { actionType: "order_update", relatedOrderId: ord.id }
+        {
+          actionType: "order_update",
+          relatedOrderId: ord.id,
+          recordAffected: `Order #${ord.id}`,
+          previousValue: prevStage,
+          updatedValue: "Cancelled",
+        }
       );
       ctx.refreshAll();
       ctx.showToast(`Order #${ord.id} marked as Cancelled.`);
@@ -547,11 +606,24 @@ export function initWorkflowModule(ctx: ModuleContext): { render: () => void } {
       const orderId = restoreBtn.getAttribute("data-restore-order");
       const ord = ctx.state.orders.find((o) => o.id === orderId);
       if (!ord) return;
+      const prevStage = ord.stage;
       ord.stage = "Order Received";
       inlineErrorMsg = "";
       ctx.state.selectedOrderId = ord.id;
+      appendAuditLog(
+        ctx.state,
+        "Fulfillment",
+        `Restored Order #${ord.id} (${ord.clientName}) to Order Received.`,
+        {
+          actionType: "order_update",
+          relatedOrderId: ord.id,
+          recordAffected: `Order #${ord.id}`,
+          previousValue: prevStage,
+          updatedValue: "Order Received",
+        }
+      );
       ctx.refreshAll();
-      ctx.showToast(`Restored Order #${ord.id} to Step 1 – Review Order.`);
+      ctx.showToast(`Restored Order #${ord.id} to Step 1 – Order Received.`);
       return;
     }
 

@@ -73,19 +73,19 @@ export function formatSizeSummary(sizes: SizeBreakdown): string {
   return parts.length > 0 ? parts.join(", ") : "No sizes set";
 }
 
-/** Maps internal WorkflowStage values to clear user-facing step labels. */
+/** Maps internal WorkflowStage values to exact thesis-aligned step labels. */
 export function formatStageEcommerce(stage: WorkflowStage): string {
   switch (stage) {
     case "Order Received":
-      return "Review Order";
+      return "Order Received";
     case "Production":
-      return "Prepare Order";
+      return "Production";
     case "Quality Inspection":
-      return "Check Order";
+      return "Quality Inspection";
     case "Ready for Release":
-      return "Ready to Complete";
+      return "Ready for Release";
     case "Released":
-      return "Fulfilled";
+      return "Released";
     case "Cancelled":
       return "Cancelled";
   }

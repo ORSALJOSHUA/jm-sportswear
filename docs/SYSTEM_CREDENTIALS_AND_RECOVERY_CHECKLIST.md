@@ -46,15 +46,16 @@ Only accounts and platforms **actually used** by this project are listed below. 
 
 ### 2.2 Schema, Migrations, RLS, Realtime & Storage Summary
 - **Active Schema:** `public` (plus Supabase-managed `auth`)
-- **Normalized Tables (13):** `owner_profiles`, `staff_members`, `staff_tasks`, `custom_orders`, `order_size_items`, `order_fulfillment_checklists`, `inventory_items`, `payment_accounts`, `payment_verification_links`, `payment_proof_submissions`, `sales_logbook`, `notifications`, `audit_logs`
+- **Normalized Tables (14):** `owner_profiles`, `customers`, `staff_members`, `staff_tasks`, `custom_orders`, `order_size_items`, `order_fulfillment_checklists`, `inventory_items`, `inventory_movements`, `payment_verification_links`, `payment_proof_submissions`, `sales_logbook`, `notifications`, `audit_logs` *(legacy `payment_accounts` table dropped by Migration 005)*
 - **Security-Invoker Views (2):** `v_monthly_sales_summary`, `v_staff_performance_summary`
-- **Transactional RPCs (6):** `resolve_payment_verification_link`, `submit_tokenized_payment_proof`, `approve_payment_proof`, `reject_payment_proof`, `record_walk_in_stock_sale`, `reset_owner_store_data`
+- **Transactional RPCs (7):** `resolve_payment_verification_link`, `submit_tokenized_payment_proof`, `approve_payment_proof`, `reject_payment_proof`, `record_order_payment`, `record_walk_in_stock_sale`, `reset_owner_store_data`
 - **Chronological SQL Migrations (Preserved in Git under `supabase/migrations/`):**
   1. `202611260001_initial_schema.sql`
   2. `202611260002_indexes_and_rls.sql`
   3. `202611260003_functions_and_rpcs.sql`
   4. `202611280004_staff_monitoring_and_pos_enhancements.sql`
-- **Row Level Security (RLS):** Enabled on all **13** tables (`owner_id = auth.uid()`); `anon` has **zero direct table privileges**; `audit_logs` revokes `UPDATE` and `DELETE` from `authenticated` (strictly append-only).
+  5. `202612010005_thesis_scope_completion.sql`
+- **Row Level Security (RLS):** Enabled on all **14** tables (`owner_id = auth.uid()`); `anon` has **zero direct table privileges**; `audit_logs` revokes `UPDATE` and `DELETE` from `authenticated` and enforces `trg_audit_logs_immutable` (strictly append-only).
 - **Realtime Publication (`supabase_realtime`):** Must have `payment_proof_submissions` and `notifications` toggled **ON** in **Database → Publications**.
 - **Storage Bucket Configuration:** No cloud Storage bucket is currently required — product images, jersey templates, and receipt proofs are compressed client-side (`src/utils/imageCompressor.ts`) and persisted as Data URLs. (`supabase/config.toml` has `[storage] enabled = true, file_size_limit = "5MiB"` ready for optional future migration.)
 - **Full Backup & Restore Procedures:** See [`docs/DATABASE_BACKUP_AND_RESTORATION_GUIDE.md`](./DATABASE_BACKUP_AND_RESTORATION_GUIDE.md).
